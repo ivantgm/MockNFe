@@ -1,0 +1,113 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Fontes">
+      <UniqueIdentifier>{3c890f14-a764-4491-b46e-fe14c6083a80}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Esquemas">
+      <UniqueIdentifier>{1b6363b5-eef8-47c6-bf68-b310120b8c68}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="AppMockNFe.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassBanco.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassCertificado.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassConferencia.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassEsquemas.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassResposta.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassSefaz.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassSefazEventos.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassServidor.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassSimulacao.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassSoap.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassXml.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="FramePrincipal.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="main.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="Util.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="AppMockNFe.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassBanco.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassCertificado.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassConferencia.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassEsquemas.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassResposta.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassException.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassSefaz.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassServidor.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassSimulacao.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassSoap.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassXml.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="FrameBasico.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="FramePrincipal.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="Util.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="utf8.manifest" />
+  </ItemGroup>
+  <ItemGroup>
+    <CopyFileToFolders Include="..\esquemas\*.xsd">
+      <Filter>Esquemas</Filter>
+    </CopyFileToFolders>
+  </ItemGroup>
+</Project>

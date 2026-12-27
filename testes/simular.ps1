@@ -1,0 +1,152 @@
+﻿# Testa no Windows cada simulação do MockNFe, pela linha de comando.
+# Uso: powershell -ExecutionPolicy Bypass -File testes\simular.ps1 [Release|Debug] [PORTA]
+param([string]$Config = 'Release', [int]$Porta = 18453)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$bin = Join-Path $PSScriptRoot "..\x64\$Config"
+$tmp = Join-Path ([IO.Path]::GetTempPath()) "mocknfe-$PID"
+$falhas = 0
+$servidor = $null
+
+function Conferir($nome, $certo, $texto = '') {
+    if (-not $certo) { $script:falhas++ }
+    "  $(if ($certo) { 'certo  ' } else { 'ERRADO ' }) $nome" + $(if (-not $certo) { ": $texto" })
+}
+function Abrir($opcoes) {
+    $script:servidor = Start-Process "$bin\MockNFe.exe" "--sem-janela --porta $Porta --pasta `"$tmp\dados`" $opcoes" `
+        -PassThru -WindowStyle Hidden -RedirectStandardOutput "$tmp\servidor.log" -RedirectStandardError "$tmp\erro.log"
+    $null = $script:servidor.Handle
+    foreach ($i in 1..100) {
+        if ($script:servidor.HasExited) { throw "O MockNFe não abriu: $(Get-Content "$tmp\erro.log" -Raw -Encoding UTF8)" }
+        if ((Get-Content "$tmp\servidor.log" -Raw -Encoding UTF8) -match 'Ctrl\+C') { return }
+        Start-Sleep -Milliseconds 100
+    }
+    throw 'O MockNFe demorou para abrir.'
+}
+function Fechar {
+    if ($script:servidor -and -not $script:servidor.HasExited) {
+        Stop-Process -Id $script:servidor.Id
+        $script:servidor.WaitForExit()
+    }
+}
+# O cmd junta o erro com a saída sem o PowerShell reclamar.
+function Cliente($comando) {
+    (& cmd /c "`"$bin\MockNFeCliente.exe`" --porta $Porta --pasta `"$tmp\dados`" $comando 2>&1") -join "`n"
+}
+
+New-Item -ItemType Directory $tmp | Out-Null
+try {
+    foreach ($codigo in 108, 109) {
+        Abrir "--situacao $codigo"
+        $r = Cliente "inutilizar 5 1 2"; Conferir "inutilização com a situação $codigo" ($r -match "^$codigo ") $r
+        foreach ($svc in 'an', 'rs') {
+            $r = Cliente "--svc $svc autorizar"; Conferir "a SVC-$svc atende com a situação $codigo" ($r -match 'Nota: 100 ') $r
+        }
+        $r = Cliente '--nfce autorizar'; Conferir "NFC-e com a situação $codigo" ($r -match "(?m)^$codigo ") $r
+        $r = Cliente status; Conferir "status com a situação $codigo" ($r -match "^$codigo ") $r
+        $r = Cliente autorizar; Conferir "envio com a situação $codigo" ($r -match "(?m)^$codigo ") $r
+        Fechar
+    }
+    Abrir '--situacao 108 --situacao-em nfe'
+    $r = Cliente status; Conferir 'só na NF-e: a NF-e' ($r -match '^108 ') $r
+    $r = Cliente '--nfce status'; Conferir 'só na NF-e: a NFC-e atende' ($r -match '^107 ') $r
+    Fechar; Abrir '--situacao nao-responder --situacao-em nfce'
+    $r = Cliente status; Conferir 'só na NFC-e: a NF-e atende' ($r -match '^107 ') $r
+    $r = Cliente '--nfce status'; Conferir 'só na NFC-e: a NFC-e' ($r -match 'não respondeu') $r
+    Fechar
+
+    Abrir '--csc-id 2'
+    $r = Cliente '--nfce --qrcode 2 autorizar'; Conferir 'CSC com outro identificador' ($r -match 'Nota: 462 ') $r
+    $r = Cliente '--nfce --qrcode 3 --offline autorizar'; Conferir 'o QR Code 3 não usa o CSC' ($r -match 'Nota: 100 ') $r
+    Fechar; Abrir '--csc OUTRO-CSC'
+    $r = Cliente '--nfce --qrcode 2 --offline autorizar'; Conferir 'outro CSC' ($r -match 'Nota: 464 ') $r
+    Fechar
+
+    Abrir ''
+    $r = Cliente '--nfce --qrcode 2 autorizar'; $primeira = [regex]::Match($r, '[0-9]{44}').Value
+    $r = Cliente '--nfce --offline autorizar'; $segunda = [regex]::Match($r, '[0-9]{44}').Value
+    $r = Cliente "substituir $primeira $segunda"; Conferir 'substituir' ($r -match 'Evento: 135 ') $r
+    $r = Cliente "--nfce consultar $primeira"; Conferir 'a consulta mostra a substituição' ($r -match '^101 ') $r
+    $r = Cliente '--nfce inutilizar 8 1 5'; Conferir 'inutilizar NFC-e' ($r -match '^102 ') $r
+    $r = Cliente '--nfce lote'; $recibo = [regex]::Match($r, 'Recibo: ([0-9]{15})').Groups[1].Value
+    $r = Cliente "--nfce recibo $recibo"; Conferir 'recibo da NFC-e' ($r -match '^104 ') $r
+    $r = Cliente '--nfce --qrcode 2 autorizar'; $nfce = [regex]::Match($r, '[0-9]{44}').Value
+    Fechar
+
+    Abrir '--situacao nao-responder'
+    $r = Cliente autorizar; Conferir 'sem resposta' ($r -match 'não respondeu') $r
+    $chave = [regex]::Match($r, '[0-9]{44}').Value
+    Fechar; Abrir ''
+    $r = Cliente "consultar $chave"; Conferir 'a nota sem resposta não foi gravada' ($r -match '^217 ') $r
+    Fechar
+
+    Abrir '--situacao autorizar-sem-responder'
+    $r = Cliente autorizar; Conferir 'autoriza e não responde' ($r -match 'não respondeu') $r
+    $chave = [regex]::Match($r, '[0-9]{44}').Value
+    $r = Cliente "consultar $chave"; Conferir 'a consulta acha a nota autorizada' ($r -match '^100 ') $r
+    $r = Cliente "cancelar $chave"; Conferir 'cancela e não responde' ($r -match 'não respondeu') $r
+    $r = Cliente "consultar $chave"; Conferir 'a consulta mostra o cancelamento' ($r -match '^101 ') $r
+    Fechar
+
+    Abrir '--demora 3'
+    $tempo = Measure-Command { $script:r = Cliente status }
+    Conferir "demora de 3 segundos" ($r -match '^107 ' -and $tempo.TotalSeconds -ge 3 -and $tempo.TotalSeconds -lt 6) "$($tempo.TotalSeconds) s, $r"
+    Fechar
+
+    Abrir '--rejeitar-proxima 778 --motivo "Informado NCM inexistente"'
+    $r = Cliente autorizar; Conferir 'rejeita a próxima nota' ($r -match 'Nota: 778 Rejeição: Informado NCM inexistente') $r
+    $r = Cliente autorizar; Conferir 'a seguinte volta ao normal' ($r -match 'Nota: 100 ') $r
+    Fechar
+    Abrir '--rejeitar-proxima 999'
+    $r = Cliente 'inutilizar 6 1 2'; Conferir 'rejeita a próxima inutilização' ($r -match '^999 ') $r
+    $r = Cliente 'inutilizar 6 1 2'; Conferir 'a mesma faixa depois' ($r -match '^102 ') $r
+    Fechar
+    Abrir ''
+    $r = Cliente autorizar; $chave = [regex]::Match($r, '[0-9]{44}').Value
+    Fechar; Abrir '--rejeitar-proxima 999'
+    $r = Cliente "corrigir $chave `"O NOME DA RUA CERTO E OUTRO`""; Conferir 'rejeita o próximo evento' ($r -match 'Evento: 999 ') $r
+    $r = Cliente "corrigir $chave `"O NOME DA RUA CERTO E OUTRO`""; Conferir 'o mesmo evento depois' ($r -match 'Evento: 135 ') $r
+    Fechar
+
+    Abrir '--prazo-cancelamento 1'
+    Start-Sleep -Seconds 2
+    $r = Cliente "cancelar $chave"; Conferir 'cancelamento fora do prazo' ($r -match 'Evento: 501 ') $r
+    $r = Cliente "--nfce cancelar $nfce"; Conferir 'cancelamento da NFC-e fora do prazo' ($r -match 'Evento: 501 ') $r
+    $r = Cliente "substituir $nfce $segunda"; Conferir 'substituição fora do prazo' ($r -match 'Evento: 501 ') $r
+    Fechar
+    Abrir '--svc-desativada'
+    foreach ($svc in 'an', 'rs') {
+        foreach ($comando in 'status', 'autorizar', 'inutilizar 7 1 1') {
+            $r = Cliente "--svc $svc $comando"
+            Conferir "SVC-$svc desativada: $comando" ($r -match "(?m)^114 SVC-$svc desabilitada") $r
+        }
+    }
+    $r = Cliente autorizar; Conferir 'a Sefaz normal atende com a SVC desativada' ($r -match 'Nota: 100 ') $r
+    Fechar
+
+    Abrir '--rejeitar-todas 999'
+    foreach ($i in 1, 2) { $r = Cliente autorizar; Conferir "rejeita todas ($i)" ($r -match 'Nota: 999 Rejeição: ') $r }
+    Fechar
+
+    Abrir '--recibo-105 2'
+    $r = Cliente lote; $recibo = [regex]::Match($r, 'Recibo: ([0-9]{15})').Groups[1].Value
+    foreach ($codigo in 105, 105, 104, 104) { $r = Cliente "recibo $recibo"; Conferir "consulta do recibo: $codigo" ($r -match "^$codigo ") $r }
+    Fechar
+
+    Abrir '--sem-conferir-cnpj'
+    $r = Cliente teste
+    $erros = @($r -split "`n" | Where-Object { $_ -cmatch 'ERRADO' })
+    # Sem a conferência, o cancelamento passa, e os outros testes da mesma nota mudam junto.
+    $notas = @($erros | Where-Object { $_ -cmatch 'Certificado (sem CNPJ|de outra empresa):' })
+    Conferir 'sem conferir o CNPJ, a nota passa sem o 213 e o 292' `
+        ($notas.Count -eq 2 -and -not ($notas -notmatch ': 100 \(esperado: (213|292)\)')) ($notas -join ' ')
+    Conferir 'a inutilização também' ([bool]($erros -match 'Inutilização com certificado de outra empresa: 102')) ($erros -join ' ')
+    Conferir 'e o evento também' ([bool]($erros -match 'Certificado sem CNPJ no evento: 135')) ($erros -join ' ')
+    Fechar
+}
+finally {
+    Fechar
+    Remove-Item -Recurse -LiteralPath $tmp
+}
+if ($falhas) { "Com erro: $falhas"; exit 1 }
+'Tudo certo.'

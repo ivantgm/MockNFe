@@ -1,0 +1,23 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "MockNFe",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/MockNFe",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "Compilar"
+        },
+        {
+            "name": "MockNFeCliente (com o MockNFe aberto)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/MockNFeCliente",
+            "cwd": "${workspaceFolder}",
+            "MIMode": "gdb",
+            "preLaunchTask": "Compilar"
+        }
+    ]
+}

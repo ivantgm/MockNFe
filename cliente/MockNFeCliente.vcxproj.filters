@@ -1,0 +1,66 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Fontes">
+      <UniqueIdentifier>{3c890f14-a764-4491-b46e-fe14c6083a80}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Comum">
+      <UniqueIdentifier>{5923df76-97eb-41bb-afa1-8dff2d5878de}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="ClassAssinatura.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassEventoTeste.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassNotaTeste.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="main.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ClassCertificado.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ClassSoap.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ClassXml.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\Util.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="ClassAssinatura.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassEventoTeste.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassNotaTeste.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ClassCertificado.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ClassException.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ClassSoap.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ClassXml.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\Util.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <Manifest Include="..\src\utf8.manifest" />
+  </ItemGroup>
+</Project>

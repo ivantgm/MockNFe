@@ -1,0 +1,11 @@
+{
+  "name": "mocknfe",
+  "version": "1.0",
+  "dependencies": [
+    { "name": "cpp-httplib", "default-features": false, "features": ["openssl"] },
+    "libxml2",
+    "openssl",
+    "sqlite3",
+    "wxwidgets"
+  ]
+}
