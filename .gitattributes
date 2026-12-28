@@ -1,0 +1,11 @@
+# Quebras de linha, iguais em qualquer sistema.
+*.sh text eol=lf
+*.manifest text eol=crlf
+
+# Já estão no Git com CRLF: ficam como estão, sem conversão.
+*.bat -text
+*.cpp -text
+*.h -text
+*.sln -text
+*.vcxproj -text
+*.filters -text
