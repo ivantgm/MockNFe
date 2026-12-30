@@ -18,7 +18,8 @@ public:
         std::string certificado;
         std::string chave;
     };
-    // nomeAlternativo é o campo da ICP-Brasil, como "UTF8:12345678000195", ou vazio. O período é
+    // nomeAlternativo é o CNPJ do campo da ICP-Brasil, como "UTF8:12345678000195", outro campo, como
+    // "2.16.76.1.3.1;UTF8:...", ou vazio. O período é
     // em dias a partir de hoje.
     static Teste CriarTeste(const std::string &nome, const std::string &nomeAlternativo, int inicio = -1, int fim = 365);
 

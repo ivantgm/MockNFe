@@ -104,15 +104,25 @@ ClassBanco::ClassBanco(const std::filesystem::path &arquivo)
              " dh_recbto TEXT NOT NULL,"
              " xml TEXT NOT NULL)");
     Executar("CREATE INDEX IF NOT EXISTS inutilizacao_serie ON inutilizacao (serie, inicio)");
+    Executar("CREATE TABLE IF NOT EXISTS documento ("
+             " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+             " interessado TEXT NOT NULL," // CNPJ ou CPF
+             " nsu INTEGER NOT NULL,"
+             " esquema TEXT NOT NULL,"
+             " chave TEXT NOT NULL,"
+             " xml TEXT NOT NULL,"
+             " UNIQUE (interessado, nsu))");
+    Executar("CREATE INDEX IF NOT EXISTS documento_chave ON documento (chave, interessado)");
 }
 
 void ClassBanco::GuardarCopia(const std::filesystem::path &arquivo)
 {
     const std::string tabela = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?";
-    if (!Existe(tabela, {"nota"}) || Existe(tabela, {"evento"}))
+    if (!Existe(tabela, {"nota"}) || Existe(tabela, {"documento"}))
         return;
+    const char *const final = Existe(tabela, {"evento"}) ? "-antes-da-distribuicao.db" : "-antes-dos-eventos.db";
     std::filesystem::path copia = arquivo;
-    copia.replace_filename(arquivo.stem().concat("-antes-dos-eventos.db"));
+    copia.replace_filename(arquivo.stem().concat(final));
     std::error_code erro;
     std::filesystem::copy_file(arquivo, copia, std::filesystem::copy_options::skip_existing, erro);
     if (erro)
@@ -163,6 +173,15 @@ void ClassBanco::Incluir(const Nota &nota)
         .Avancar();
 }
 
+std::vector<std::string> ClassBanco::Chaves()
+{
+    std::vector<std::string> chaves;
+    Comando comando(m_db.get(), "SELECT chave FROM nota ORDER BY id", {});
+    while (comando.Avancar())
+        chaves.push_back(comando.Texto(0));
+    return chaves;
+}
+
 long long ClassBanco::Proximo(const std::string &sequencia)
 {
     Comando(m_db.get(), "INSERT OR IGNORE INTO sequencia (nome, valor) VALUES (?, 0)", {sequencia}).Avancar();
@@ -209,6 +228,52 @@ bool ClassBanco::TemEvento(const std::string &chave, const std::string &tipo, in
 {
     return Existe("SELECT 1 FROM evento WHERE chave = ?1 AND tipo = ?2 AND (?3 = '0' OR sequencia = CAST(?3 AS INTEGER))",
                   {chave, tipo, std::to_string(sequencia)});
+}
+
+std::string ClassBanco::UltimaManifestacao(const std::string &chave)
+{
+    Comando comando(m_db.get(), "SELECT tipo FROM evento WHERE chave = ? AND tipo LIKE '2102%' ORDER BY id DESC LIMIT 1", {chave});
+    return comando.Avancar() ? comando.Texto(0) : "";
+}
+
+void ClassBanco::IncluirDocumento(const std::string &interessado, const Documento &documento)
+{
+    Comando(m_db.get(),
+            "INSERT INTO documento (interessado, nsu, esquema, chave, xml) "
+            "SELECT ?1, COALESCE(MAX(nsu), 0) + 1, ?2, ?3, ?4 FROM documento WHERE interessado = ?1",
+            {interessado, documento.esquema, documento.chave, documento.xml})
+        .Avancar();
+}
+
+long long ClassBanco::MaiorNsu(const std::string &interessado)
+{
+    Comando comando(m_db.get(), "SELECT COALESCE(MAX(nsu), 0) FROM documento WHERE interessado = ?", {interessado});
+    comando.Avancar();
+    return comando.Inteiro(0);
+}
+
+std::vector<Documento> ClassBanco::LerDocumentos(const std::string &interessado, long long desde, int quantidade)
+{
+    std::vector<Documento> documentos;
+    Comando comando(m_db.get(),
+                    "SELECT nsu, esquema, chave, xml FROM documento WHERE interessado = ? AND nsu >= CAST(? AS INTEGER) "
+                    "ORDER BY nsu LIMIT CAST(? AS INTEGER)",
+                    {interessado, std::to_string(desde), std::to_string(quantidade)});
+    while (comando.Avancar())
+        documentos.push_back({comando.Inteiro(0), comando.Texto(1), comando.Texto(2), comando.Texto(3)});
+    return documentos;
+}
+
+std::optional<Documento> ClassBanco::ProcurarDocumento(const std::string &interessado, const std::string &chave,
+                                                       const std::string &esquema)
+{
+    Comando comando(m_db.get(),
+                    "SELECT nsu, esquema, chave, xml FROM documento WHERE chave = ? AND interessado = ? AND esquema = ? "
+                    "ORDER BY nsu LIMIT 1",
+                    {chave, interessado, esquema});
+    if (!comando.Avancar())
+        return std::nullopt;
+    return Documento{comando.Inteiro(0), comando.Texto(1), comando.Texto(2), comando.Texto(3)};
 }
 
 void ClassBanco::IncluirInutilizacao(const Inutilizacao &inutilizacao)

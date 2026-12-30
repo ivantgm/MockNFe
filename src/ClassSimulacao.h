@@ -23,17 +23,22 @@ public:
         Proxima, // volta sozinho para Nao
         Todas
     };
-    enum class Modelos // em quais a situação vale, na ordem em que aparecem na janela
+    enum class Onde // em que a situação vale, na ordem em que aparecem na janela
     {
-        Ambos,
+        Todos,
         Nfe,
-        Nfce
+        Nfce,
+        An // Ambiente Nacional
     };
     static constexpr int DEMORA_MAXIMA = 120;
     static constexpr int CONSULTAS_MAXIMO = 99;
     static constexpr int PRAZO_NFE = 24 * 60 * 60; // do cancelamento, em segundos
     static constexpr int PRAZO_NFCE = 30 * 60;
     static constexpr int PRAZO_SUBSTITUICAO = 168 * 60 * 60;
+    static constexpr int PRAZO_CIENCIA = 10 * 24 * 60 * 60; // da manifestação, desde a autorização
+    static constexpr int PRAZO_MANIFESTACAO = 90 * 24 * 60 * 60;
+    static constexpr int PRAZO_DOWNLOAD = 90 * 24 * 60 * 60;
+    static constexpr int BLOQUEIO_MAXIMO = 24 * 60 * 60;
     static constexpr int ID_CSC_MAXIMO = 999999;
     static constexpr const char *CSC_TESTE = "MOCKNFE-CSC-DE-TESTE-000001";
     static constexpr int CODIGO_MINIMO = 201;
@@ -42,7 +47,7 @@ public:
     struct Opcoes
     {
         Situacao situacao = Situacao::Normal;
-        Modelos modelos = Modelos::Ambos;
+        Onde onde = Onde::Todos;
         int demora = 0; // em segundos, antes de processar
         Rejeitar rejeitar = Rejeitar::Nao;
         int codigo = 999;
@@ -51,6 +56,11 @@ public:
         bool conferirCnpj = true;
         bool svcDesativada = false;           // 114
         std::optional<int> prazoCancelamento; // em segundos, no lugar dos três prazos, só na linha de comando
+        std::optional<int> prazoCiencia;      // estes também
+        std::optional<int> prazoManifestacao;
+        std::optional<int> prazoDownload;
+        bool consumoIndevido = false; // 656, na distribuição
+        int tempoBloqueio = 60 * 60;  // em segundos
 
         // O código de segurança do QR Code versão 2 da NFC-e. É configuração, e não simulação: não entra no Resumo().
         int idCsc = 1;

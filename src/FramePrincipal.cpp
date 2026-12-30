@@ -1,6 +1,8 @@
 ﻿#include "FramePrincipal.h"
 
+#include "ClassDocZip.h"
 #include "ClassException.h"
+#include "ClassNotaRecebida.h"
 #include "ClassXml.h"
 #include "Util.h"
 
@@ -8,6 +10,8 @@
 #include <wx/statbox.h>
 #include <wx/utils.h>
 #include <wx/wupdlock.h>
+
+#include <algorithm>
 
 namespace
 {
@@ -47,6 +51,23 @@ void MostrarErro(const wxString &mensagem, wxWindow *pai)
     wxMessageBox(mensagem, "Erro", wxOK | wxICON_ERROR, pai);
 }
 
+// Os documentos da distribuição já abertos, um embaixo do outro, ou vazio.
+std::string LerDocumentos(const std::string &resposta, bool formatar)
+{
+    std::string texto;
+    try
+    {
+        for (const DocumentoDfe &documento : ClassDocZip::Ler(resposta))
+            texto += "\n\nNSU " + documento.nsu + ", " + documento.esquema + ":\n" +
+                     (formatar ? ClassXml::Formatar(documento.xml) : documento.xml);
+    }
+    catch (const MockException &e)
+    {
+        texto += "\n\n" + e.Mensagem();
+    }
+    return texto;
+}
+
 void Preencher(wxTextCtrl *campo, const std::string &conteudo, bool formatar)
 {
     std::string texto = conteudo;
@@ -71,18 +92,14 @@ FramePrincipal::FramePrincipal(const ConfigServidor &config, const std::filesyst
                                const ClassSimulacao::Opcoes &simular)
     : FrameBasico(nullptr, wxID_ANY, TITULO), m_pasta(pasta),
       m_esquemas(ClassEsquemas::Pasta()), m_sefaz(pasta / "mocknfe.db", m_esquemas, m_simulacao),
-      m_servidor(config, m_sefaz, m_simulacao, [this](const Pedido &pedido) {
-          std::lock_guard<std::mutex> trava(m_mutex);
-          m_novos.push_back(pedido);
-          if (m_novos.size() == 1) // senão, a janela já foi avisada
-              CallAfter([this] { IncluirNovos(); });
-      })
+      m_servidor(config, m_sefaz, m_simulacao, [this](const Pedido &pedido) { IncluirPedido(pedido); })
 {
     m_simulacao.Mudar([&simular](ClassSimulacao::Opcoes &opcoes) { opcoes = simular; });
     wxPanel *topo = CriarTopo();
 
+    m_divisaoResultado = new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3D);
     wxSplitterWindow *divisao =
-        new wxSplitterWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3D);
+        new wxSplitterWindow(m_divisaoResultado, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxSP_LIVE_UPDATE | wxSP_3D);
     m_lista = new wxListCtrl(divisao, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL);
     m_lista->InsertColumn(HORA, "Hora", wxLIST_FORMAT_LEFT, FromDIP(65));
     m_lista->InsertColumn(SERVICO, L"Serviço", wxLIST_FORMAT_LEFT, FromDIP(205));
@@ -97,27 +114,22 @@ FramePrincipal::FramePrincipal(const ConfigServidor &config, const std::filesyst
 
     wxBoxSizer *principal = new wxBoxSizer(wxVERTICAL);
     principal->Add(topo, 0, wxEXPAND);
-    principal->Add(divisao, 1, wxEXPAND);
-    // Na lista não cabe o detalhe de um erro de esquema.
-    wxPanel *resultado = new wxPanel(this);
-    m_txtResultado = new wxTextCtrl(resultado, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
-                                    wxTE_MULTILINE | wxTE_READONLY);
-    m_txtResultado->SetInitialSize(wxSize(-1, m_txtResultado->GetSizeFromTextSize(-1, 3 * GetCharHeight()).y));
-    wxBoxSizer *sizerResultado = new wxBoxSizer(wxVERTICAL);
-    sizerResultado->Add(new wxStaticText(resultado, wxID_ANY, "Resultado"), 0, wxALL, FromDIP(4));
-    sizerResultado->Add(m_txtResultado, 0, wxEXPAND);
-    resultado->SetSizer(sizerResultado);
-    principal->Add(resultado, 0, wxEXPAND);
+    principal->Add(m_divisaoResultado, 1, wxEXPAND);
+    wxPanel *resultado = CriarResultado(m_divisaoResultado);
     SetSizer(principal);
 
     divisao->SetMinimumPaneSize(FromDIP(70));
     textos->SetMinimumPaneSize(FromDIP(120));
     divisao->SetSashGravity(0.3);
     textos->SetSashGravity(0.6);
+    m_divisaoResultado->SetMinimumPaneSize(m_alturas[0]);
+    m_divisaoResultado->SetSashGravity(1);
     SetMinClientSize(wxSize(topo->GetBestSize().x, topo->GetBestSize().y + FromDIP(310)));
-    SetClientSize(FromDIP(wxSize(1000, 740)));
+    SetClientSize(FromDIP(wxSize(1000, 770)));
     // Cada divisão é feita com a janela já no tamanho final, senão o SashGravity muda a posição.
     Layout();
+    m_divisaoResultado->SplitHorizontally(divisao, resultado, -m_alturas[0]);
+    m_divisaoResultado->UpdateSize();
     divisao->SplitHorizontally(m_lista, textos, FromDIP(190));
     divisao->UpdateSize();
     textos->SplitVertically(recebido, resposta, FromDIP(590));
@@ -143,6 +155,8 @@ wxPanel *FramePrincipal::CriarTopo()
                                 wxSP_ARROW_KEYS, 1, 65535, m_servidor.Porta());
     m_btnIniciar = new wxButton(painel, wxID_ANY, "&Iniciar");
     wxButton *limpar = new wxButton(painel, wxID_ANY, "&Limpar");
+    wxButton *receber = new wxButton(painel, wxID_ANY, "&Nota recebida...");
+    receber->SetToolTip(L"Um fornecedor fictício emite notas para a sua empresa, para testar a distribuição e a manifestação.");
     wxButton *pasta = new wxButton(painel, wxID_ANY, "&Abrir pasta dos dados");
     m_chkFormatar = new wxCheckBox(painel, wxID_ANY, "&Formatar XML");
     m_chkFormatar->SetValue(true);
@@ -153,6 +167,7 @@ wxPanel *FramePrincipal::CriarTopo()
     controles->Add(m_edtPorta, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
     controles->Add(m_btnIniciar, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
     controles->Add(limpar, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
+    controles->Add(receber, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
     controles->Add(pasta, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
     controles->Add(m_chkFormatar, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
 
@@ -170,6 +185,7 @@ wxPanel *FramePrincipal::CriarTopo()
             Parar();
     });
     limpar->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { Limpar(); });
+    receber->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { ReceberNotas(); });
     pasta->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { AbrirPasta(); });
     m_chkFormatar->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) { MostrarSelecionado(); });
     return painel;
@@ -218,11 +234,12 @@ wxSizer *FramePrincipal::CriarSimulacao(wxWindow *pai)
     m_cmbSituacao->Append(L"Paralisado sem previsão (109)");
     m_cmbSituacao->Append(L"Não responder");
     m_cmbSituacao->Append(L"Autorizar e não responder");
-    m_cmbModelos = new wxChoice(caixa, wxID_ANY);
-    m_cmbModelos->Append("NF-e e NFC-e");
-    m_cmbModelos->Append(L"Só NF-e");
-    m_cmbModelos->Append(L"Só NFC-e");
-    m_cmbModelos->SetToolTip(L"Onde a situação vale. A contingência, SVC-AN e SVC-RS, continua atendendo.");
+    m_cmbOnde = new wxChoice(caixa, wxID_ANY);
+    m_cmbOnde->Append("Todos");
+    m_cmbOnde->Append(L"Só NF-e");
+    m_cmbOnde->Append(L"Só NFC-e");
+    m_cmbOnde->Append(L"Só Ambiente Nacional");
+    m_cmbOnde->SetToolTip(L"Onde a situação vale. A contingência, SVC-AN e SVC-RS, continua atendendo.");
     m_edtDemora = numero(0, ClassSimulacao::DEMORA_MAXIMA, 55);
     m_cmbRejeitar = new wxChoice(caixa, wxID_ANY);
     m_cmbRejeitar->Append(L"Não");
@@ -252,16 +269,17 @@ wxSizer *FramePrincipal::CriarSimulacao(wxWindow *pai)
         }
         grupo->Add(sizer, 0, wxEXPAND);
     };
-    linha({{L"Situação:", m_cmbSituacao}, {"em", m_cmbModelos}, {"Demora:", m_edtDemora}, {"segundos", nullptr}}, nullptr);
+    linha({{L"Situação:", m_cmbSituacao}, {"em", m_cmbOnde}, {"Demora:", m_edtDemora}, {"segundos", nullptr}}, nullptr);
     linha({{"Rejeitar:", m_cmbRejeitar}, {L"Código:", m_edtCodigo}, {"Motivo:", m_edtMotivo}}, m_edtMotivo);
     linha({{"Recibo em processamento (105) nas primeiras", m_edtRecibo}, {"consultas", nullptr}, {"", m_chkCnpj}}, nullptr);
+    grupo->Add(CriarConsumo(caixa), 0, wxEXPAND);
     linha({{"", m_chkSvc}, {"", m_lblSimulacao}, {"", normal}}, m_lblSimulacao);
 
     m_cmbSituacao->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
         Simular([this](Opcoes &o) { o.situacao = static_cast<ClassSimulacao::Situacao>(m_cmbSituacao->GetSelection()); });
     });
-    m_cmbModelos->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
-        Simular([this](Opcoes &o) { o.modelos = static_cast<ClassSimulacao::Modelos>(m_cmbModelos->GetSelection()); });
+    m_cmbOnde->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
+        Simular([this](Opcoes &o) { o.onde = static_cast<ClassSimulacao::Onde>(m_cmbOnde->GetSelection()); });
     });
     m_cmbRejeitar->Bind(wxEVT_CHOICE, [this](wxCommandEvent &) {
         Simular([this](Opcoes &o) { o.rejeitar = static_cast<ClassSimulacao::Rejeitar>(m_cmbRejeitar->GetSelection()); });
@@ -292,9 +310,43 @@ wxSizer *FramePrincipal::CriarSimulacao(wxWindow *pai)
             inicial.csc = o.csc;
             o = inicial;
         });
+        m_sefaz.LiberarConsumo();
         MostrarSimulacao();
     });
     return grupo;
+}
+
+wxSizer *FramePrincipal::CriarConsumo(wxWindow *pai)
+{
+    using Opcoes = ClassSimulacao::Opcoes;
+    m_chkConsumo = new wxCheckBox(pai, wxID_ANY, "C&onsumo indevido (656)");
+    m_chkConsumo->SetToolTip(L"Na distribuição de DF-e, bloqueia quem consulta de novo sem esperar, fora da sequência do ultNSU "
+                             L"ou mais de 20 vezes por chave ou NSU.");
+    m_edtBloqueio = new wxSpinCtrl(pai, wxID_ANY, wxEmptyString, wxDefaultPosition, FromDIP(wxSize(LarguraNumero(60), -1)),
+                                   wxSP_ARROW_KEYS, 1, ClassSimulacao::BLOQUEIO_MAXIMO / 60, 60);
+    wxButton *liberar = new wxButton(pai, wxID_ANY, "Li&berar consultas");
+    liberar->SetToolTip(L"Tira o bloqueio de todos, sem esperar o tempo.");
+
+    m_chkConsumo->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &) {
+        Simular([this](Opcoes &o) { o.consumoIndevido = m_chkConsumo->GetValue(); });
+    });
+    const auto mudar = [this] { Simular([this](Opcoes &o) { o.tempoBloqueio = m_edtBloqueio->GetValue() * 60; }); };
+    m_edtBloqueio->Bind(wxEVT_SPINCTRL, [mudar](wxSpinEvent &) { mudar(); });
+    m_edtBloqueio->Bind(wxEVT_TEXT, [this, mudar](wxCommandEvent &) {
+        // Ao abrir, com um tempo da linha de comando que não é em minutos inteiros, o campo mostra só o mais próximo.
+        if (m_edtBloqueio->GetValue() != (m_simulacao.Ler().tempoBloqueio + 59) / 60)
+            mudar();
+    });
+    liberar->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) { m_sefaz.LiberarConsumo(); });
+
+    const int borda = FromDIP(3);
+    wxBoxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
+    sizer->Add(m_chkConsumo, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
+    sizer->Add(new wxStaticText(pai, wxID_ANY, L"na distribuição, com bloqueio de"), 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
+    sizer->Add(m_edtBloqueio, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
+    sizer->Add(new wxStaticText(pai, wxID_ANY, "minutos"), 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
+    sizer->Add(liberar, 0, wxALIGN_CENTER_VERTICAL | wxALL, borda);
+    return sizer;
 }
 
 void FramePrincipal::Simular(const std::function<void(ClassSimulacao::Opcoes &)> &mudanca)
@@ -307,7 +359,7 @@ void FramePrincipal::MostrarSimulacao()
 {
     const ClassSimulacao::Opcoes opcoes = m_simulacao.Ler();
     m_cmbSituacao->SetSelection(static_cast<int>(opcoes.situacao));
-    m_cmbModelos->SetSelection(static_cast<int>(opcoes.modelos));
+    m_cmbOnde->SetSelection(static_cast<int>(opcoes.onde));
     m_edtDemora->SetValue(opcoes.demora);
     m_cmbRejeitar->SetSelection(static_cast<int>(opcoes.rejeitar));
     m_edtCodigo->SetValue(opcoes.codigo);
@@ -315,6 +367,8 @@ void FramePrincipal::MostrarSimulacao()
     m_edtRecibo->SetValue(opcoes.consultasRecibo);
     m_chkCnpj->SetValue(opcoes.conferirCnpj);
     m_chkSvc->SetValue(opcoes.svcDesativada);
+    m_chkConsumo->SetValue(opcoes.consumoIndevido);
+    m_edtBloqueio->SetValue((opcoes.tempoBloqueio + 59) / 60);
     MostrarResumo();
 }
 
@@ -328,6 +382,39 @@ void FramePrincipal::MostrarResumo()
     m_lblSimulacao->SetToolTip(resumo);
     m_lblSimulacao->Refresh();
     SetTitle(ligada ? wxString(L"[SIMULAÇÃO] ") + TITULO : wxString(TITULO));
+}
+
+wxPanel *FramePrincipal::CriarResultado(wxWindow *pai)
+{
+    // Na lista não cabe o detalhe de um erro de esquema, nem os documentos da distribuição.
+    wxPanel *painel = new wxPanel(pai);
+    m_txtResultado = new wxTextCtrl(painel, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize,
+                                    wxTE_MULTILINE | wxTE_READONLY | wxTE_RICH2);
+    wxStaticText *titulo = new wxStaticText(painel, wxID_ANY, "Resultado");
+    const int borda = FromDIP(4);
+    wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(titulo, 0, wxALL, borda);
+    sizer->Add(m_txtResultado, 1, wxEXPAND);
+    painel->SetSizer(sizer);
+
+    m_alturas[0] = titulo->GetBestSize().y + 2 * borda + m_txtResultado->GetSizeFromTextSize(-1, 3 * GetCharHeight()).y;
+    m_alturas[1] = FromDIP(300);
+    m_divisaoResultado->Bind(wxEVT_SPLITTER_SASH_POS_CHANGED, [this](wxSplitterEvent &event) {
+        event.Skip();
+        if (event.GetEventObject() == m_divisaoResultado) // o evento das outras divisões também passa por aqui
+            m_alturas[m_comDocumentos] = m_divisaoResultado->GetClientSize().y - event.GetSashPosition();
+    });
+    return painel;
+}
+
+void FramePrincipal::AcertarResultado(bool documentos)
+{
+    if (documentos == m_comDocumentos)
+        return;
+    m_comDocumentos = documentos;
+    // Sobra sempre um pedaço da lista e dos textos.
+    const int altura = std::min(m_alturas[documentos], m_divisaoResultado->GetClientSize().y - FromDIP(150));
+    m_divisaoResultado->SetSashPosition(-std::max(altura, m_alturas[0]));
 }
 
 wxPanel *FramePrincipal::CriarTexto(wxWindow *pai, const wxString &titulo, wxTextCtrl *&texto)
@@ -391,6 +478,7 @@ void FramePrincipal::Limpar()
     m_txtRecebido->Clear();
     m_txtResposta->Clear();
     m_txtResultado->Clear();
+    AcertarResultado(false);
 }
 
 void FramePrincipal::AbrirPasta()
@@ -398,6 +486,43 @@ void FramePrincipal::AbrirPasta()
     const wxString pasta = Texto(Util::Texto(std::filesystem::absolute(m_pasta)));
     if (!wxLaunchDefaultApplication(pasta))
         MostrarErro(L"Não foi possível abrir a pasta " + pasta + ".", this);
+}
+
+void FramePrincipal::ReceberNotas()
+{
+    FrameNotaRecebida frame(this, m_recebida);
+    if (frame.ShowModal() != wxID_OK)
+        return;
+    m_recebida = frame.Ler();
+    try
+    {
+        wxBusyCursor ampulheta;
+        for (int i = 0; i < m_recebida.quantidade; ++i)
+        {
+            const ClassNotaTeste nota = ClassNotaRecebida::Criar(m_recebida.documento, m_recebida.centavos);
+            Pedido pedido;
+            pedido.hora = Util::DataHora().substr(11, 8);
+            pedido.servico = "Nota recebida";
+            pedido.recebido = ClassNotaTeste::Envio({nota.xml}, true);
+            const Resposta resposta = m_sefaz.Autorizar(pedido.recebido, ClassSefaz::Autorizador::Normal);
+            pedido.resposta = resposta.xml;
+            pedido.resultado = resposta.resultado;
+            pedido.chave = nota.chave;
+            IncluirPedido(pedido);
+        }
+    }
+    catch (const MockException &e)
+    {
+        MostrarErro(Texto(e.Mensagem()), this);
+    }
+}
+
+void FramePrincipal::IncluirPedido(const Pedido &pedido)
+{
+    std::lock_guard<std::mutex> trava(m_mutex);
+    m_novos.push_back(pedido);
+    if (m_novos.size() == 1) // senão, a janela já foi avisada
+        CallAfter([this] { IncluirNovos(); });
 }
 
 void FramePrincipal::IncluirNovos()
@@ -460,7 +585,12 @@ void FramePrincipal::MostrarSelecionado()
     wxWindowUpdateLocker bloqueio(this);
     Preencher(m_txtRecebido, pedido.recebido, m_chkFormatar->GetValue());
     Preencher(m_txtResposta, pedido.resposta, m_chkFormatar->GetValue());
-    m_txtResultado->ChangeValue(Texto(pedido.resultado));
+    const std::string documentos = LerDocumentos(pedido.resposta, m_chkFormatar->GetValue());
+    // No Windows, o Resultado cresce antes, para começar mostrando o texto desde o alto.
+    AcertarResultado(!documentos.empty());
+    m_txtResultado->ChangeValue(Texto(pedido.resultado + documentos));
+    m_txtResultado->SetInsertionPoint(0);
+    m_txtResultado->ShowPosition(0);
 }
 
 void FramePrincipal::OnFechar(wxCloseEvent &)

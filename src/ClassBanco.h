@@ -24,7 +24,7 @@ struct ItemLote
     std::string protNFe;
 };
 
-// Cancelamento ou carta de correção de uma nota.
+// Cancelamento, carta de correção ou manifestação do destinatário de uma nota.
 struct Evento
 {
     std::string chave;
@@ -45,7 +45,16 @@ struct Inutilizacao
     std::string xml;
 };
 
-// Notas, lotes, eventos e inutilizações guardados em SQLite. Quem usa precisa garantir uma chamada por vez.
+// O que um CNPJ ou CPF recebe na distribuição.
+struct Documento
+{
+    long long nsu = 0;
+    std::string esquema; // como resNFe_v1.01.xsd
+    std::string chave;
+    std::string xml;
+};
+
+// Notas, lotes, eventos, inutilizações e documentos da distribuição guardados em SQLite. Quem usa precisa garantir uma chamada por vez.
 class ClassBanco
 {
 public:
@@ -58,6 +67,7 @@ public:
     // Alguma nota com o número na faixa. A série e os números são como na Inutilizacao.
     std::optional<Nota> ProcurarFaixa(const std::string &serie, const std::string &inicio, const std::string &fim);
     void Incluir(const Nota &nota);
+    std::vector<std::string> Chaves(); // de todas as notas, na ordem em que chegaram
     // Número que nunca se repete neste banco, para protocolos e recibos.
     long long Proximo(const std::string &sequencia);
 
@@ -68,6 +78,14 @@ public:
     std::vector<Evento> LerEventos(const std::string &chave);
     // Com zero, em qualquer sequência.
     bool TemEvento(const std::string &chave, const std::string &tipo, int sequencia = 0);
+    // O tpEvento da última manifestação do destinatário, ou vazio.
+    std::string UltimaManifestacao(const std::string &chave);
+
+    // O NSU é o seguinte ao último do interessado, sem falhas: o do documento não é usado.
+    void IncluirDocumento(const std::string &interessado, const Documento &documento);
+    long long MaiorNsu(const std::string &interessado);
+    std::vector<Documento> LerDocumentos(const std::string &interessado, long long desde, int quantidade);
+    std::optional<Documento> ProcurarDocumento(const std::string &interessado, const std::string &chave, const std::string &esquema);
 
     void IncluirInutilizacao(const Inutilizacao &inutilizacao);
     // Exatamente a mesma faixa.
@@ -97,7 +115,7 @@ private:
     };
     void Executar(const std::string &sql);
     bool Existe(const std::string &sql, const std::vector<std::string> &valores);
-    // Copia um banco de antes dos eventos, na mesma pasta, antes de criar as tabelas que faltam.
+    // Copia um banco de uma versão anterior, na mesma pasta, antes de criar as tabelas que faltam.
     void GuardarCopia(const std::filesystem::path &arquivo);
     std::optional<Nota> Ler(const std::string &condicao, const std::vector<std::string> &valores);
 

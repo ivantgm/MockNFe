@@ -160,6 +160,38 @@ bool Util::FormatoCnpj(const std::string &cnpj)
     return true;
 }
 
+namespace
+{
+// Os dois dígitos do CNPJ ou do CPF, pelo módulo 11. A letra vale o código ASCII menos 48.
+bool DigitosCertos(const std::string &numero, int pesoMaximo)
+{
+    for (size_t digito = numero.size() - 2; digito < numero.size(); ++digito)
+    {
+        int soma = 0;
+        int peso = 2;
+        for (size_t i = digito; i-- > 0;)
+        {
+            soma += (numero[i] - '0') * peso;
+            peso = peso == pesoMaximo ? 2 : peso + 1;
+        }
+        const int resto = soma % 11;
+        if (numero[digito] - '0' != (resto < 2 ? 0 : 11 - resto))
+            return false;
+    }
+    return numero.find_first_not_of('0') != std::string::npos;
+}
+}
+
+bool Util::CnpjValido(const std::string &cnpj)
+{
+    return FormatoCnpj(cnpj) && DigitosCertos(cnpj, 9);
+}
+
+bool Util::CpfValido(const std::string &cpf)
+{
+    return cpf.size() == 11 && cpf.find_first_not_of("0123456789") == std::string::npos && DigitosCertos(cpf, 11);
+}
+
 std::string Util::EscaparXml(const std::string &texto)
 {
     std::string saida;

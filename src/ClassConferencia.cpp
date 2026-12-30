@@ -15,6 +15,7 @@ namespace
 {
 const char *const C14N = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 const char *const OID_CNPJ = "2.16.76.1.3.3"; // campo da ICP-Brasil com o CNPJ da empresa
+const char *const OID_CPF = "2.16.76.1.3.1";  // e com os dados da pessoa, no e-CPF
 const char *const NOME_HOMOLOGACAO = "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL";
 
 using Bytes = std::vector<unsigned char>;
@@ -93,20 +94,15 @@ std::string TextoAsn1(const ASN1_STRING *valor)
                        static_cast<size_t>(ASN1_STRING_length(valor)));
 }
 
-std::string SeForCnpj(const std::string &texto)
+// O CNPJ e o CPF dos campos da ICP-Brasil ou, sem eles, o que vem depois dos dois-pontos no nome.
+DonoCertificado LerDono(X509 *certificado)
 {
-    const std::string cnpj = Util::Aparar(texto);
-    return Util::FormatoCnpj(cnpj) ? cnpj : "";
-}
-
-// O CNPJ do campo da ICP-Brasil ou, sem ele, o que vem depois dos dois-pontos no nome.
-std::string CnpjDoCertificado(X509 *certificado)
-{
-    std::string cnpj;
+    DonoCertificado leitura;
+    leitura.existe = true;
     const std::unique_ptr<GENERAL_NAMES, void (*)(GENERAL_NAMES *)> nomes(
         static_cast<GENERAL_NAMES *>(X509_get_ext_d2i(certificado, NID_subject_alt_name, nullptr, nullptr)),
         GENERAL_NAMES_free);
-    for (int i = 0; nomes && i < sk_GENERAL_NAME_num(nomes.get()) && cnpj.empty(); ++i)
+    for (int i = 0; nomes && i < sk_GENERAL_NAME_num(nomes.get()); ++i)
     {
         const GENERAL_NAME *nome = sk_GENERAL_NAME_value(nomes.get(), i);
         if (nome->type != GEN_OTHERNAME)
@@ -116,19 +112,30 @@ std::string CnpjDoCertificado(X509 *certificado)
         const ASN1_TYPE *valor = nome->d.otherName->value;
         const bool texto = valor && valor->type != V_ASN1_NULL && valor->type != V_ASN1_BOOLEAN &&
                            valor->type != V_ASN1_OBJECT && valor->type != V_ASN1_SEQUENCE && valor->type != V_ASN1_SET;
-        if (texto && std::string(oid) == OID_CNPJ)
-            cnpj = SeForCnpj(TextoAsn1(valor->value.asn1_string));
+        if (!texto)
+            continue;
+        const std::string conteudo = TextoAsn1(valor->value.asn1_string);
+        if (std::string(oid) == OID_CNPJ && leitura.cnpj.empty() && Util::FormatoCnpj(Util::Aparar(conteudo)))
+            leitura.cnpj = Util::Aparar(conteudo);
+        // Primeiro vem a data de nascimento, com oito números.
+        if (std::string(oid) == OID_CPF && conteudo.size() >= 19 && Util::CpfValido(conteudo.substr(8, 11)))
+            leitura.cpf = conteudo.substr(8, 11);
     }
 
     const X509_NAME *dono = X509_get_subject_name(certificado);
-    for (int i = -1; cnpj.empty() && (i = X509_NAME_get_index_by_NID(const_cast<X509_NAME *>(dono), NID_commonName, i)) >= 0;)
+    for (int i = -1; (i = X509_NAME_get_index_by_NID(const_cast<X509_NAME *>(dono), NID_commonName, i)) >= 0;)
     {
         const std::string nome = TextoAsn1(X509_NAME_ENTRY_get_data(X509_NAME_get_entry(dono, i)));
         const size_t sinal = nome.rfind(':');
-        if (sinal != std::string::npos)
-            cnpj = SeForCnpj(nome.substr(sinal + 1));
+        const std::string numero = sinal == std::string::npos ? "" : Util::Aparar(nome.substr(sinal + 1));
+        if (leitura.cnpj.empty() && Util::FormatoCnpj(numero))
+            leitura.cnpj = numero;
+        if (leitura.cpf.empty() && Util::CpfValido(numero))
+            leitura.cpf = numero;
     }
-    return cnpj;
+    if (!leitura.cnpj.empty())
+        leitura.cpf.clear();
+    return leitura;
 }
 
 std::string Valor(const ClassXml &nota, const std::string &caminho)
@@ -181,12 +188,18 @@ void ClassConferencia::Assinatura(const ClassXml &documento, const std::string &
 
     if (!conferirCnpj || emitente.empty()) // o emitente com CPF não usa um e-CNPJ
         return;
-    const std::string cnpj = CnpjDoCertificado(certificado.get());
+    const std::string cnpj = LerDono(certificado.get()).cnpj;
     if (cnpj.empty())
         throw RejeicaoException(292, "Rejeição: Certificado Assinatura sem CNPJ");
     if (cnpj.substr(0, 8) != emitente.substr(0, 8))
         throw RejeicaoException(213, "Rejeição: CNPJ-Base do Emitente difere do CNPJ-Base do Certificado Digital",
                                 "emitente " + emitente + ", certificado " + cnpj);
+}
+
+DonoCertificado ClassConferencia::Dono(x509_st *certificado)
+{
+    const LimparErros limpar;
+    return certificado ? LerDono(certificado) : DonoCertificado();
 }
 
 void ClassConferencia::Chave(const ClassXml &nota)

@@ -3,8 +3,10 @@
 
 #include "ClassAssinatura.h"
 #include "ClassCertificado.h"
+#include "ClassDocZip.h"
 #include "ClassEventoTeste.h"
 #include "ClassException.h"
+#include "ClassNotaRecebida.h"
 #include "ClassNotaTeste.h"
 #include "ClassSimulacao.h"
 #include "ClassSoap.h"
@@ -14,6 +16,8 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <random>
+#include <set>
 #include <vector>
 
 namespace
@@ -35,6 +39,13 @@ const char *const AJUDA = R"(MockNFeCliente: envia notas fictícias, NF-e ou NFC
   substituir CHAVE SUBSTITUTA
                        cancela uma NFC-e que foi emitida de novo com a outra chave
 
+  receber CNPJ         um fornecedor fictício emite notas para esse CNPJ ou CPF
+  distribuir           mostra os documentos que a empresa recebeu (distribuição de DF-e)
+  baixar CHAVE         grava em um arquivo o XML da nota, ou o resumo dela, se a empresa
+                       ainda não se manifestou
+  manifestar CHAVE TIPO
+                       ciencia, confirmacao, desconhecimento ou nao-realizada
+
   --porta N            porta do MockNFe (padrão: 8443)
   --pasta CAMINHO      a mesma pasta do MockNFe (padrão: dados)
   --salvar CAMINHO     grava ali os XMLs enviados e recebidos
@@ -42,6 +53,11 @@ const char *const AJUDA = R"(MockNFeCliente: envia notas fictícias, NF-e ou NFC
   --nfce               usa os endereços e o modelo da NFC-e
   --qrcode VERSAO      QR Code da NFC-e: 2, com o CSC padrão do MockNFe, ou 3 (padrão)
   --offline            NFC-e emitida em contingência (tpEmis 9)
+  --cnpj NUMERO        em distribuir, baixar e manifestar, o CNPJ ou CPF da empresa que
+                       recebeu a nota (padrão: o do cliente.pfx)
+  --nsu N              em distribuir, só os documentos depois deste NSU (padrão: 0)
+  --quantidade N       em receber, quantas notas, até 100 (padrão: 1)
+  --valor N            em receber, o valor de cada uma (padrão: 100,00)
 )";
 
 std::string Valor(const std::string &xml, const std::string &caminho)
@@ -58,6 +74,12 @@ std::string Trocar(std::string xml, const std::string &antigo, const std::string
     return xml.replace(posicao, antigo.size(), novo);
 }
 
+// Um certificado de teste de qualquer CNPJ ou CPF.
+ClassCertificado::Teste Certificado(const std::string &documento)
+{
+    return ClassCertificado::CriarTeste("FICTICIO:" + documento, documento.size() == 11 ? "" : "UTF8:" + documento);
+}
+
 class Cliente
 {
 public:
@@ -67,8 +89,35 @@ public:
         if (!std::filesystem::exists(m_certificados.ClienteCertificado()))
             throw MockException("Não achei os certificados de teste em " + Util::Texto(pasta / "certificados") +
                                 ". Abra o MockNFe primeiro, e use a mesma --pasta.");
+        Identificar();
         if (!m_salvar.empty())
             std::filesystem::create_directories(m_salvar);
+    }
+
+    ~Cliente()
+    {
+        std::error_code erro;
+        if (!m_temporaria.empty())
+            std::filesystem::remove_all(m_temporaria, erro);
+    }
+    Cliente(const Cliente &) = delete;
+    Cliente &operator=(const Cliente &) = delete;
+
+    // Conecta e assina com outro certificado, no lugar do cliente.pfx. A cpp-httplib só o lê de um arquivo.
+    void Identificar(const ClassCertificado::Teste &teste)
+    {
+        if (m_temporaria.empty())
+            m_temporaria = std::filesystem::temp_directory_path() / ("mocknfe-cliente-" + std::to_string(std::random_device{}()));
+        std::filesystem::create_directories(m_temporaria);
+        Util::GravarArquivo(m_temporaria / "certificado.pem", teste.certificado);
+        Util::GravarArquivo(m_temporaria / "chave.pem", teste.chave);
+        m_certificado = m_temporaria / "certificado.pem";
+        m_chave = m_temporaria / "chave.pem";
+    }
+    void Identificar() // de novo com o cliente.pfx
+    {
+        m_certificado = m_certificados.ClienteCertificado();
+        m_chave = m_certificados.ClienteChave();
     }
 
     // Vazio para a NF-e, "nfce" para a NFC-e, "an" ou "rs" para a contingência.
@@ -80,8 +129,13 @@ public:
                                     : m_endereco == "rs"   ? "/svc-rs" + caminhoSvrs
                                     : m_endereco == "nfce" ? "/nfce" + caminhoSvrs
                                                            : caminhoSvrs;
-        const std::string certificado = Util::Texto(m_certificados.ClienteCertificado());
-        const std::string chave = Util::Texto(m_certificados.ClienteChave());
+        return EnviarPara(servico, caminho, xml);
+    }
+
+    std::string EnviarPara(const std::string &servico, const std::string &caminho, const std::string &xml)
+    {
+        const std::string certificado = Util::Texto(m_certificado);
+        const std::string chave = Util::Texto(m_chave);
         const std::string servidor = Util::Texto(m_certificados.ServidorCertificado());
         httplib::SSLClient http("127.0.0.1", m_porta, certificado, chave);
         http.set_ca_cert_path(servidor);
@@ -97,9 +151,15 @@ public:
                                 resposta->body);
         const std::string retorno = ClassSoap::LerResposta(resposta->body);
         const std::string codigo = Valor(retorno, "cStat").empty() ? Valor(retorno, "infInut/cStat") : Valor(retorno, "cStat");
-        if (codigo < "200") // os recusados podem não passar no esquema
+        // Os recusados podem não passar no esquema, e o da distribuição ainda não aceita letras no CNPJ.
+        const bool distribuicao = servico == ClassSoap::DISTRIBUICAO;
+        if (codigo < "200" && !(distribuicao && ComLetras(xml)))
             Salvar(xml);
         Salvar(retorno);
+        if (distribuicao)
+            for (const DocumentoDfe &documento : ClassDocZip::Ler(retorno))
+                if (!ComLetras(documento.xml))
+                    Salvar(documento.xml);
         return retorno;
     }
 
@@ -120,10 +180,7 @@ public:
 
     std::string Autorizar(const std::vector<std::string> &notas, bool sincrono)
     {
-        std::string conteudo = std::string("<idLote>1</idLote><indSinc>") + (sincrono ? "1" : "0") + "</indSinc>";
-        for (const std::string &nota : notas)
-            conteudo += nota;
-        return Enviar("NFeAutorizacao4", "/ws/NfeAutorizacao/NFeAutorizacao4.asmx", Mensagem("enviNFe", conteudo));
+        return Enviar("NFeAutorizacao4", "/ws/NfeAutorizacao/NFeAutorizacao4.asmx", ClassNotaTeste::Envio(notas, sincrono));
     }
 
     std::string Recibo(const std::string &recibo)
@@ -152,6 +209,46 @@ public:
         return Enviar("NFeRecepcaoEvento4", "/ws/recepcaoevento/recepcaoevento4.asmx", pedido);
     }
 
+    // No Ambiente Nacional, em qualquer endereço escolhido com o Usar().
+    std::string Manifestar(const std::string &pedido)
+    {
+        return EnviarPara("NFeRecepcaoEvento4", "/an/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx", pedido);
+    }
+
+    // O conteúdo é o distNSU, o consNSU ou o consChNFe.
+    static std::string PedidoDistribuicao(const std::string &interessado, const std::string &conteudo)
+    {
+        const std::string tag = interessado.size() == 11 ? "CPF" : "CNPJ";
+        return Mensagem("distDFeInt", "<tpAmb>2</tpAmb><cUFAutor>35</cUFAutor><" + tag + ">" + interessado + "</" + tag + ">" + conteudo,
+                        "1.01");
+    }
+
+    std::string Distribuir(const std::string &pedido)
+    {
+        return EnviarPara(ClassSoap::DISTRIBUICAO, "/an/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx", pedido);
+    }
+
+    std::string DocumentosDepois(const std::string &interessado, int nsu)
+    {
+        return Distribuir(PedidoDistribuicao(interessado, "<distNSU><ultNSU>" + Nsu(nsu) + "</ultNSU></distNSU>"));
+    }
+
+    std::string DocumentoDoNsu(const std::string &interessado, int nsu)
+    {
+        return Distribuir(PedidoDistribuicao(interessado, "<consNSU><NSU>" + Nsu(nsu) + "</NSU></consNSU>"));
+    }
+
+    std::string Baixar(const std::string &interessado, const std::string &chave)
+    {
+        return Distribuir(PedidoDistribuicao(interessado, "<consChNFe><chNFe>" + chave + "</chNFe></consChNFe>"));
+    }
+
+    static std::string Nsu(int numero)
+    {
+        const std::string texto = std::to_string(numero);
+        return std::string(15 - texto.size(), '0') + texto;
+    }
+
     // O inutNFe já é o elemento assinado e a mensagem inteira.
     std::string Inutilizar(const std::string &assinada)
     {
@@ -160,14 +257,13 @@ public:
 
     std::string Assinar(const std::string &nota) const
     {
-        return ClassAssinatura::Assinar(nota, Util::LerArquivo(m_certificados.ClienteCertificado()),
-                                        Util::LerArquivo(m_certificados.ClienteChave()));
+        return ClassAssinatura::Assinar(nota, Util::LerArquivo(m_certificado), Util::LerArquivo(m_chave));
     }
 
     std::string QrCode(const std::string &assinada, int versao, int idCsc = 1,
                        const std::string &csc = ClassSimulacao::CSC_TESTE) const
     {
-        return ClassAssinatura::QrCode(assinada, versao, Util::LerArquivo(m_certificados.ClienteChave()), idCsc, csc);
+        return ClassAssinatura::QrCode(assinada, versao, Util::LerArquivo(m_chave), idCsc, csc);
     }
 
     std::string AssinarNfce(const std::string &nota, int versao) const
@@ -191,6 +287,19 @@ private:
         return "<" + raiz + " versao=\"" + versao + "\" xmlns=\"" + ClassXml::NS_NFE + "\">" + conteudo + "</" + raiz + ">";
     }
 
+    // Se o CNPJ de algum campo, ou de uma chave, é alfanumérico.
+    static bool ComLetras(const std::string &xml)
+    {
+        const auto procurar = [&xml](const std::string &tag) {
+            for (const std::string &trecho : ClassXml::Trechos(xml, tag))
+                for (size_t i = tag.size() + 2; i < trecho.size() && trecho[i] != '<'; ++i)
+                    if (trecho[i] >= 'A' && trecho[i] <= 'Z')
+                        return true;
+            return false;
+        };
+        return procurar("CNPJ") || procurar("chNFe");
+    }
+
     void Salvar(const std::string &xml)
     {
         if (m_salvar.empty())
@@ -203,6 +312,9 @@ private:
     int m_porta;
     ClassCertificado m_certificados;
     std::filesystem::path m_salvar;
+    std::filesystem::path m_certificado;
+    std::filesystem::path m_chave;
+    std::filesystem::path m_temporaria;
     std::string m_endereco;
     int m_salvos = 0;
 };
@@ -225,6 +337,29 @@ void Mostrar(const std::string &retorno)
     if (!evento.empty())
         std::cout << "Evento: " << evento << " " << Valor(retorno, "retEvento/infEvento/xMotivo")
                   << "\nProtocolo: " << Valor(retorno, "retEvento/infEvento/nProt") << "\n";
+}
+
+// Os documentos da distribuição, um em cada linha.
+void MostrarDocumentos(const std::string &retorno)
+{
+    std::cout << Valor(retorno, "cStat") << " " << Valor(retorno, "xMotivo") << "\nultNSU " << Valor(retorno, "ultNSU")
+              << ", maxNSU " << Valor(retorno, "maxNSU") << "\n";
+    for (const DocumentoDfe &documento : ClassDocZip::Ler(retorno))
+    {
+        const std::string raiz = ClassXml::Nome(ClassXml(documento.xml).Raiz());
+        const auto valor = [&documento](const std::string &campo) { return Valor(documento.xml, campo); };
+        std::cout << documento.nsu << "  ";
+        if (raiz == "resNFe")
+            std::cout << "resumo da nota  " << valor("chNFe") << "  " << valor("xNome") << "  R$ " << valor("vNF");
+        else if (raiz == "nfeProc")
+            std::cout << "nota completa   " << valor("protNFe/infProt/chNFe") << "  " << valor("NFe/infNFe/emit/xNome") << "  R$ "
+                      << valor("NFe/infNFe/total/ICMSTot/vNF");
+        else if (raiz == "resEvento")
+            std::cout << "resumo do evento  " << valor("chNFe") << "  " << valor("xEvento");
+        else
+            std::cout << "evento          " << valor("retEvento/infEvento/chNFe") << "  " << valor("retEvento/infEvento/xEvento");
+        std::cout << "\n";
+    }
 }
 
 // Os eventos do tipo que a consulta da nota devolveu.
@@ -795,6 +930,346 @@ void TestarNfce(Cliente &cliente, const Conferir &conferir)
     inutilizar("O mesmo número, na NF-e", faixa, "102");
 }
 
+// Um CNPJ que ninguém usou neste banco, para a distribuição dele começar vazia.
+std::string SortearCnpj(bool comLetras = false)
+{
+    static std::mt19937 sorteio{std::random_device{}()};
+    const std::string caracteres = comLetras ? "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" : "0123456789";
+    std::string cnpj = comLetras ? "A" : "1";
+    while (cnpj.size() < 12)
+        cnpj += caracteres[std::uniform_int_distribution<size_t>(0, caracteres.size() - 1)(sorteio)];
+    for (int digitos = 100; digitos < 200; ++digitos)
+        if (Util::CnpjValido(cnpj + std::to_string(digitos).substr(1)))
+            return cnpj + std::to_string(digitos).substr(1);
+    throw MockException("O teste não conseguiu sortear um CNPJ.");
+}
+
+ClassNotaTeste NotaPara(const std::string &destinatario, const std::string &emitente = ClassCertificado::CNPJ)
+{
+    ClassNotaTeste::Dados dados;
+    dados.cnpj = emitente;
+    dados.destinatario = destinatario;
+    return ClassNotaTeste::Montar(dados);
+}
+
+void TestarManifestacao(Cliente &cliente, const Conferir &conferir)
+{
+    const char *const CONFIRMACAO = "210200";
+    const char *const CIENCIA = "210210";
+    const char *const DESCONHECIMENTO = "210220";
+    const char *const NAO_REALIZADA = "210240";
+    const std::string empresa = SortearCnpj();
+    const ClassCertificado::Teste daEmpresa = Certificado(empresa);
+    const auto enviar = [&](const std::string &nome, const std::string &assinado, const std::string &codigo) {
+        const std::string retorno = cliente.Manifestar(Cliente::PedidoEventos({assinado}));
+        conferir(nome, Valor(retorno, "retEvento/infEvento/cStat"), codigo);
+        return retorno;
+    };
+    const auto assinar = [&](const std::string &xml) {
+        return ClassAssinatura::Assinar(xml, daEmpresa.certificado, daEmpresa.chave);
+    };
+    const auto manifestar = [&](const std::string &nome, const ClassNotaTeste &nota, const std::string &tipo,
+                                const std::string &codigo, int sequencia = 1) {
+        return enviar(nome, assinar(ClassEventoTeste::Manifestar(nota.chave, tipo, empresa, sequencia).Xml()), codigo);
+    };
+    const auto cancelar = [&](const std::string &nome, const ClassNotaTeste &nota, const std::string &protocolo,
+                              const std::string &codigo) {
+        const std::string evento = cliente.Assinar(ClassEventoTeste::Cancelar(nota.chave, protocolo).Xml());
+        conferir(nome, Valor(cliente.EnviarEventos(Cliente::PedidoEventos({evento})), "retEvento/infEvento/cStat"), codigo);
+    };
+    cliente.Usar("");
+    const ClassNotaTeste nota = NotaPara(empresa);
+    const std::string protocolo = Autorizada(cliente, nota);
+    const ClassEventoTeste ciencia = ClassEventoTeste::Manifestar(nota.chave, CIENCIA, empresa);
+    const std::string certa = assinar(ciencia.Xml());
+    const auto mudar = [&](const std::string &nome, const std::function<void(ClassEventoTeste &)> &mudanca, const std::string &codigo) {
+        ClassEventoTeste teste = ciencia;
+        mudanca(teste);
+        enviar(nome, assinar(teste.Xml()), codigo);
+    };
+
+    conferir("Manifestação no endereço da Sefaz do estado",
+             Valor(cliente.EnviarEventos(Cliente::PedidoEventos({certa})), "retEvento/infEvento/cStat"), "491");
+    mudar("Cancelamento no Ambiente Nacional", [&](ClassEventoTeste &e) {
+        e = ClassEventoTeste::Cancelar(nota.chave, protocolo);
+        e.orgao = "91";
+    }, "491");
+    conferir("Manifestação sem assinatura", Valor(cliente.Manifestar(Cliente::PedidoEventos({ciencia.Xml()})), "cStat"), "215");
+    enviar("Manifestação em produção", Trocar(certa, "<tpAmb>2", "<tpAmb>1"), "252");
+    mudar("Órgão diferente de 91", [](ClassEventoTeste &e) { e.orgao = "35"; }, "455");
+    const std::string naoRealizada = ClassEventoTeste::Manifestar(nota.chave, NAO_REALIZADA, empresa).Xml();
+    enviar("Operação não realizada sem justificativa",
+           assinar(Trocar(naoRealizada, "<xJust>MERCADORIA DEVOLVIDA NA ENTREGA</xJust>", "")), "595");
+    enviar("Justificativa curta na manifestação", assinar(Trocar(naoRealizada, "MERCADORIA DEVOLVIDA NA ENTREGA", "CURTA")), "493");
+    enviar("Descrição de outra manifestação", assinar(Trocar(ciencia.Xml(), "Ciencia da", "Confirmacao da")), "493");
+    enviar("Assinatura de outro Id na manifestação", Trocar(certa, "URI=\"#ID210210", "URI=\"#ID210200"), "298");
+    enviar("Manifestação mudada depois de assinada", Trocar(certa, "<nSeqEvento>1", "<nSeqEvento>2"), "297");
+    enviar("Manifestação com certificado de outra empresa", cliente.Assinar(ciencia.Xml()), "213");
+    enviar("Id da manifestação diferente dos campos", assinar(Trocar(ciencia.Xml(), "01\"><cOrgao>", "02\"><cOrgao>")), "572");
+    manifestar("Segunda ciência", nota, CIENCIA, "594", 2);
+    manifestar("Terceira confirmação", nota, CONFIRMACAO, "594", 3);
+    manifestar("Manifestação de nota que não existe", NotaPara(empresa), CIENCIA, "494");
+    const ClassNotaTeste deOutra = NotaPara(SortearCnpj());
+    Autorizada(cliente, deOutra);
+    manifestar("Manifestação de quem não é o destinatário", deOutra, CIENCIA, "575");
+    mudar("Manifestação antes da emissão", [](ClassEventoTeste &e) { e.dataHora = Util::DataHora(-3600); }, "577");
+    mudar("Manifestação daqui a 10 minutos", [](ClassEventoTeste &e) { e.dataHora = Util::DataHora(600); }, "578");
+    cliente.Usar("nfce");
+    const ClassNotaTeste nfce = ClassNotaTeste::CriarNfce();
+    conferir("NFC-e para a manifestação", Valor(cliente.Autorizar({cliente.AssinarNfce(nfce.xml, 3)}, true), "protNFe/infProt/cStat"), "100");
+    manifestar("Manifestação de uma NFC-e", nfce, CIENCIA, "450");
+    cliente.Usar("");
+
+    const std::string retorno = enviar("Ciência da operação", certa, "135");
+    conferir("Órgão da resposta", Valor(retorno, "retEvento/infEvento/cOrgao"), "91");
+    conferir("Começo do protocolo do Ambiente Nacional", Valor(retorno, "retEvento/infEvento/nProt").substr(0, 3), "891");
+    enviar("A mesma ciência", certa, "573");
+    manifestar("Confirmação da operação", nota, CONFIRMACAO, "135");
+    manifestar("A mesma confirmação", nota, CONFIRMACAO, "573");
+    cancelar("Cancelar nota confirmada", nota, protocolo, "221");
+    manifestar("Desconhecimento depois da confirmação", nota, DESCONHECIMENTO, "135");
+    manifestar("Segunda confirmação", nota, CONFIRMACAO, "135", 2);
+    cancelar("Cancelar depois da segunda confirmação", nota, protocolo, "221");
+    manifestar("Operação não realizada", nota, NAO_REALIZADA, "135");
+    cancelar("Cancelar depois da operação não realizada", nota, protocolo, "135");
+    const std::string consulta = cliente.Consultar(nota.chave);
+    conferir("Situação da nota na consulta", Valor(consulta, "cStat"), "101");
+    conferir("Manifestações e cancelamento na consulta", std::to_string(ContarEventos(consulta)), "6");
+
+    const ClassNotaTeste outra = NotaPara(empresa);
+    const std::string protocoloOutra = Autorizada(cliente, outra);
+    manifestar("Desconhecimento da operação", outra, DESCONHECIMENTO, "135");
+    manifestar("Ciência depois do desconhecimento", outra, CIENCIA, "655");
+    cancelar("Cancelar nota desconhecida", outra, protocoloOutra, "135");
+    const ClassNotaTeste cancelada = NotaPara(empresa);
+    cancelar("Cancelar nota sem manifestação", cancelada, Autorizada(cliente, cancelada), "135");
+    manifestar("Ciência de nota cancelada", cancelada, CIENCIA, "650");
+    manifestar("Desconhecimento de nota cancelada", cancelada, DESCONHECIMENTO, "651");
+
+    const std::string cpf = "52998224725";
+    const ClassCertificado::Teste daPessoa = Certificado(cpf);
+    const ClassNotaTeste paraCpf = NotaPara(cpf);
+    Autorizada(cliente, paraCpf);
+    enviar("Ciência de destinatário com CPF",
+           ClassAssinatura::Assinar(ClassEventoTeste::Manifestar(paraCpf.chave, CIENCIA, cpf).Xml(), daPessoa.certificado,
+                                    daPessoa.chave), "135");
+    const std::string letras = SortearCnpj(true);
+    const ClassCertificado::Teste comLetras = Certificado(letras);
+    const ClassNotaTeste paraLetras = NotaPara(letras);
+    Autorizada(cliente, paraLetras);
+    enviar("Confirmação de destinatário com letras no CNPJ",
+           ClassAssinatura::Assinar(ClassEventoTeste::Manifestar(paraLetras.chave, CONFIRMACAO, letras).Xml(),
+                                    comLetras.certificado, comLetras.chave), "135");
+}
+
+// O nome do esquema, sem a versão, de cada documento.
+std::string Esquemas(const std::string &retorno)
+{
+    std::string texto;
+    for (const DocumentoDfe &documento : ClassDocZip::Ler(retorno))
+        texto += (texto.empty() ? "" : " ") + documento.esquema.substr(0, documento.esquema.find('_'));
+    return texto;
+}
+
+void TestarDistribuicao(Cliente &cliente, const Conferir &conferir)
+{
+    const std::string emitente = SortearCnpj();
+    const std::string empresa = SortearCnpj();
+    const ClassCertificado::Teste doEmitente = Certificado(emitente);
+    const ClassCertificado::Teste daEmpresa = Certificado(empresa);
+    const auto codigo = [&](const std::string &nome, const std::string &retorno, const std::string &esperado) {
+        conferir(nome, Valor(retorno, "cStat"), esperado);
+        return retorno;
+    };
+    const auto nsus = [&](const std::string &nome, const std::string &retorno, int ultimo, int maior) {
+        conferir(nome, Valor(retorno, "ultNSU") + " de " + Valor(retorno, "maxNSU"), Cliente::Nsu(ultimo) + " de " + Cliente::Nsu(maior));
+    };
+    const auto autorizar = [&](const ClassNotaTeste &nota) {
+        return Valor(cliente.Autorizar({ClassAssinatura::Assinar(nota.xml, doEmitente.certificado, doEmitente.chave)}, true),
+                     "protNFe/infProt/nProt");
+    };
+    const auto evento = [&](const std::string &nome, const ClassEventoTeste &teste, const std::string &esperado = "135") {
+        const bool nacional = teste.orgao == "91";
+        const ClassCertificado::Teste &quem = nacional ? daEmpresa : doEmitente;
+        const std::string pedido = Cliente::PedidoEventos({ClassAssinatura::Assinar(teste.Xml(), quem.certificado, quem.chave)});
+        conferir(nome, Valor(nacional ? cliente.Manifestar(pedido) : cliente.EnviarEventos(pedido), "retEvento/infEvento/cStat"), esperado);
+    };
+    const auto manifestar = [&](const std::string &nome, const std::string &chave, const std::string &tipo) {
+        evento(nome, ClassEventoTeste::Manifestar(chave, tipo, empresa));
+    };
+    cliente.Usar("");
+    cliente.Identificar(daEmpresa);
+
+    std::string retorno = codigo("Distribuição ainda vazia", cliente.DocumentosDepois(empresa, 0), "137");
+    nsus("NSU da distribuição vazia", retorno, 0, 0);
+    codigo("NSU maior que o último", cliente.DocumentosDepois(empresa, 1), "589");
+
+    // 51 notas: 50 em um lote e uma sozinha.
+    std::vector<ClassNotaTeste> notas;
+    std::vector<std::string> assinadas;
+    for (int i = 0; i < 51; ++i)
+    {
+        notas.push_back(NotaPara(empresa, emitente));
+        assinadas.push_back(ClassAssinatura::Assinar(notas.back().xml, doEmitente.certificado, doEmitente.chave));
+    }
+    const std::string recibo =
+        cliente.Recibo(Valor(cliente.Autorizar({assinadas.begin(), assinadas.begin() + 50}, false), "infRec/nRec"));
+    const ClassXml xmlRecibo(recibo);
+    std::vector<std::string> protocolos;
+    for (const xmlNodePtr nota : ClassXml::Filhos(xmlRecibo.Raiz(), "protNFe"))
+        protocolos.push_back(ClassXml::Valor(nota, "infProt/nProt"));
+    protocolos.push_back(Valor(cliente.Autorizar({assinadas[50]}, true), "protNFe/infProt/nProt"));
+
+    retorno = codigo("Primeira página", cliente.DocumentosDepois(empresa, 0), "138");
+    std::vector<DocumentoDfe> documentos = ClassDocZip::Ler(retorno);
+    conferir("Documentos na primeira página", std::to_string(documentos.size()), "50");
+    nsus("NSU da primeira página", retorno, 50, 51);
+    int certos = 0;
+    for (size_t i = 0; i < documentos.size(); ++i)
+        certos += documentos[i].nsu == Cliente::Nsu(static_cast<int>(i) + 1) && documentos[i].esquema == "resNFe_v1.01.xsd" &&
+                  Valor(documentos[i].xml, "chNFe") == notas[i].chave;
+    conferir("Resumos em ordem, sem falhas no NSU", std::to_string(certos), "50");
+    retorno = codigo("Segunda página", cliente.DocumentosDepois(empresa, 50), "138");
+    documentos = ClassDocZip::Ler(retorno);
+    conferir("Documentos na segunda página", std::to_string(documentos.size()), "1");
+    conferir("Nota da segunda página", Valor(documentos.at(0).xml, "chNFe"), notas[50].chave);
+    conferir("Protocolo no resumo", Valor(documentos.at(0).xml, "nProt"), protocolos[50]);
+    nsus("NSU da segunda página", retorno, 51, 51);
+    retorno = codigo("Depois da última", cliente.DocumentosDepois(empresa, 51), "137");
+    nsus("NSU depois da última", retorno, 51, 51);
+
+    retorno = codigo("Um NSU", cliente.DocumentoDoNsu(empresa, 7), "138");
+    conferir("Nota desse NSU", Valor(ClassDocZip::Ler(retorno).at(0).xml, "chNFe"), notas[6].chave);
+    codigo("NSU zero", cliente.DocumentoDoNsu(empresa, 0), "137");
+    codigo("NSU que ainda não existe", cliente.DocumentoDoNsu(empresa, 52), "589");
+
+    const std::string chave = notas[0].chave;
+    conferir("Baixar antes da manifestação", Esquemas(cliente.Baixar(empresa, chave)), "resNFe");
+    manifestar("Desconhecimento não libera", chave, "210220");
+    conferir("Baixar depois do desconhecimento", Esquemas(cliente.Baixar(empresa, chave)), "resNFe");
+    nsus("Nenhum documento novo", cliente.DocumentosDepois(empresa, 51), 51, 51);
+    manifestar("Confirmação libera", chave, "210200");
+    retorno = cliente.DocumentosDepois(empresa, 51);
+    conferir("Nota liberada em um NSU novo", Esquemas(retorno), "procNFe");
+    nsus("NSU da nota liberada", retorno, 52, 52);
+    documentos = ClassDocZip::Ler(cliente.Baixar(empresa, chave));
+    conferir("Baixar depois da confirmação", documentos.at(0).esquema, "procNFe_v4.00.xsd");
+    conferir("NSU da nota baixada", documentos.at(0).nsu, Cliente::Nsu(52));
+    const std::string baixada = ClassXml::Trechos(documentos.at(0).xml, "NFe").at(0);
+    conferir("Nota baixada igual à enviada, byte por byte", baixada == assinadas[0] ? "sim" : "não", "sim");
+    conferir("Digest da nota baixada", ClassAssinatura::DigestConfere(baixada) ? "certo" : "errado", "certo");
+    conferir("Protocolo da nota baixada", Valor(documentos.at(0).xml, "protNFe/infProt/nProt"), protocolos[0]);
+    evento("Operação não realizada depois da confirmação", ClassEventoTeste::Manifestar(chave, "210240", empresa));
+    nsus("A nota não é liberada de novo", cliente.DocumentosDepois(empresa, 52), 52, 52);
+
+    const std::string texto = "O NOME DA RUA CERTO E RUA DAS FLORES";
+    evento("Carta de correção da nota liberada", ClassEventoTeste::Corrigir(chave, texto));
+    evento("Carta de correção de nota não liberada", ClassEventoTeste::Corrigir(notas[1].chave, texto));
+    evento("Cancelar nota não liberada", ClassEventoTeste::Cancelar(notas[1].chave, protocolos[1]));
+    evento("Cancelar nota liberada", ClassEventoTeste::Cancelar(chave, protocolos[0]));
+    retorno = cliente.DocumentosDepois(empresa, 52);
+    conferir("Eventos que o destinatário recebe", Esquemas(retorno), "procEventoNFe resEvento procEventoNFe");
+    nsus("NSU dos eventos", retorno, 55, 55);
+    conferir("Tipo do evento no resumo", Valor(ClassDocZip::Ler(retorno).at(1).xml, "tpEvento"), "110111");
+    codigo("Baixar nota cancelada", cliente.Baixar(empresa, chave), "653");
+    manifestar("Ciência libera", notas[2].chave, "210210");
+    manifestar("Operação não realizada libera", notas[3].chave, "210240");
+    conferir("Notas liberadas", Esquemas(cliente.DocumentosDepois(empresa, 55)), "procNFe procNFe");
+    codigo("Baixar nota que não existe", cliente.Baixar(empresa, NotaPara(empresa, emitente).chave), "217");
+    const ClassNotaTeste alheia = NotaPara(SortearCnpj(), emitente);
+    autorizar(alheia);
+    codigo("Baixar nota de outra empresa", cliente.Baixar(empresa, alheia.chave), "640");
+    const auto baixarChave = [&](const std::string &nome, size_t posicao, const std::string &valor, const std::string &esperado) {
+        std::string errada = chave.substr(0, 43);
+        errada.replace(posicao, valor.size(), valor);
+        codigo(nome, cliente.Baixar(empresa, errada + Util::DigitoChave(errada)), esperado);
+    };
+    codigo("Dígito da chave errado", cliente.Baixar(empresa, chave.substr(0, 43) + (chave[43] == '0' ? "1" : "0")), "236");
+    baixarChave("UF da chave", 0, "99", "614");
+    baixarChave("Ano da chave", 2, "05", "615");
+    baixarChave("Mês da chave", 4, "13", "616");
+    baixarChave("CNPJ zerado na chave", 6, "00000000000000", "617");
+    baixarChave("Dígito do CNPJ na chave", 6, "12345678000194", "617");
+    baixarChave("CPF na chave", 6, "00011144477735", "217");
+    baixarChave("Modelo da chave", 20, "57", "618");
+    baixarChave("Número zero na chave", 25, "000000000", "619");
+
+    // Quem pede.
+    const auto pedido = [&](const std::string &nome, const std::string &interessado, const std::string &esperado) {
+        codigo(nome, cliente.DocumentosDepois(interessado, 0), esperado);
+    };
+    const std::string cpf = "52998224725";
+    pedido("CNPJ com o dígito errado", "12345678000194", "489");
+    pedido("CNPJ só com zeros", "00000000000000", "489");
+    pedido("CPF com o dígito errado", "52998224726", "490");
+    pedido("Certificado de outra empresa na distribuição", emitente, "593");
+    pedido("CPF com um certificado de empresa", cpf, "472");
+    std::string filial;
+    for (int digitos = 100; digitos < 200 && !Util::CnpjValido(filial); ++digitos)
+        filial = empresa.substr(0, 8) + "9876" + std::to_string(digitos).substr(1);
+    pedido("Filial com o certificado da matriz", filial, "137");
+    const std::string certo = Cliente::PedidoDistribuicao(empresa, "<distNSU><ultNSU>000000000000000</ultNSU></distNSU>");
+    codigo("Esquema da distribuição", cliente.Distribuir(Trocar(certo, "<ultNSU>000000000000000", "<ultNSU>0")), "215");
+    codigo("Versão 1.00 na distribuição", cliente.Distribuir(Trocar(certo, "versao=\"1.01\"", "versao=\"1.00\"")), "239");
+    codigo("Distribuição em produção", cliente.Distribuir(Trocar(certo, "<tpAmb>2", "<tpAmb>1")), "252");
+    codigo("Prefixo na distribuição", cliente.Distribuir(Trocar(Trocar(certo, "<distNSU>", "<n:distNSU xmlns:n=\"http://www.portalfiscal.inf.br/nfe\">"),
+                                                                 "</distNSU>", "</n:distNSU>")), "404");
+
+    // O emitente só recebe as manifestações, e uma transportadora e um autorizado, a nota inteira.
+    cliente.Identificar(doEmitente);
+    retorno = codigo("Distribuição do emitente", cliente.DocumentosDepois(emitente, 0), "138");
+    conferir("O emitente recebe as cinco manifestações", Esquemas(retorno),
+             "procEventoNFe procEventoNFe procEventoNFe procEventoNFe procEventoNFe");
+    codigo("Baixar a própria nota", cliente.Baixar(emitente, chave), "641");
+    ClassNotaTeste::Dados dados;
+    dados.cnpj = emitente;
+    dados.destinatario = empresa;
+    dados.transportador = SortearCnpj();
+    const std::string contador = SortearCnpj();
+    dados.autorizados = {contador, cpf};
+    const ClassNotaTeste transportada = ClassNotaTeste::Montar(dados);
+    const std::string assinada = ClassAssinatura::Assinar(transportada.xml, doEmitente.certificado, doEmitente.chave);
+    const std::string protocoloTransportada = Valor(cliente.Autorizar({assinada}, true), "protNFe/infProt/nProt");
+    evento("Cancelar a nota transportada", ClassEventoTeste::Cancelar(transportada.chave, protocoloTransportada));
+    for (const auto &quem : {std::make_pair("a transportadora", dados.transportador), std::make_pair("o contador do autXML", contador)})
+    {
+        cliente.Identificar(Certificado(quem.second));
+        conferir(std::string("O que recebe ") + quem.first, Esquemas(cliente.DocumentosDepois(quem.second, 0)), "procNFe procEventoNFe");
+    }
+    // O CPF é sempre o mesmo, e já pode ter documentos de outro teste.
+    cliente.Identificar(Certificado(cpf));
+    const int antes = std::stoi(Valor(cliente.DocumentosDepois(cpf, 0), "maxNSU"));
+    conferir("O CPF do autXML recebeu a nota", Valor(ClassDocZip::Ler(cliente.DocumentoDoNsu(cpf, antes - 1)).at(0).xml,
+                                                      "protNFe/infProt/chNFe"), transportada.chave);
+    pedido("CNPJ com um certificado de pessoa", empresa, "593");
+    pedido("CPF de outra pessoa", "11144477735", "472");
+    cliente.Identificar(ClassCertificado::CriarTeste("PESSOA", "2.16.76.1.3.1;UTF8:01011980" + cpf + "00000000000000000000000000"));
+    pedido("CPF no campo da ICP-Brasil", cpf, "138");
+
+    const std::string letras = SortearCnpj(true);
+    const std::string emitenteLetras = "12ABC34501DE35";
+    const ClassNotaTeste comLetras = NotaPara(letras, emitenteLetras);
+    cliente.Identificar(Certificado(emitenteLetras));
+    conferir("Nota com letras nos dois CNPJ", Valor(cliente.Autorizar({cliente.Assinar(comLetras.xml)}, true), "protNFe/infProt/cStat"), "100");
+    cliente.Identificar(Certificado(letras));
+    conferir("Distribuição para um CNPJ com letras", Esquemas(cliente.DocumentosDepois(letras, 0)), "resNFe");
+    conferir("Baixar pela chave com letras", Esquemas(cliente.Baixar(letras, comLetras.chave)), "resNFe");
+
+    const ClassNotaTeste recebida = ClassNotaRecebida::Criar(empresa, 123456);
+    conferir("Nota do fornecedor fictício", Valor(cliente.Autorizar({recebida.xml}, true), "protNFe/infProt/cStat"), "100");
+    cliente.Identificar(daEmpresa);
+    documentos = ClassDocZip::Ler(cliente.Baixar(empresa, recebida.chave));
+    conferir("Valor no resumo dela", Valor(documentos.at(0).xml, "vNF"), "1234.56");
+    cliente.Usar("nfce");
+    cliente.Identificar();
+    const ClassNotaTeste nfce = ClassNotaTeste::CriarNfce();
+    cliente.Autorizar({cliente.AssinarNfce(nfce.xml, 3)}, true);
+    cliente.Usar("");
+    cliente.Identificar(daEmpresa);
+    codigo("Baixar uma NFC-e", cliente.Baixar(empresa, nfce.chave), "640");
+    cliente.Identificar();
+}
+
 int Testar(Cliente &cliente)
 {
     int falhas = 0;
@@ -848,6 +1323,10 @@ int Testar(Cliente &cliente)
     TestarContingencia(cliente, conferir);
     std::cout << "\n";
     TestarNfce(cliente, conferir);
+    std::cout << "\n";
+    TestarManifestacao(cliente, conferir);
+    std::cout << "\n";
+    TestarDistribuicao(cliente, conferir);
 
     std::cout << (falhas == 0 ? "\nTudo certo.\n" : "\nTestes com erro: " + std::to_string(falhas) + "\n");
     return falhas == 0 ? 0 : 1;
@@ -862,6 +1341,10 @@ int Executar(const std::vector<std::string> &argumentos)
     bool nfce = false;
     bool offline = false;
     int versaoQrCode = 0;
+    std::string interessado = ClassCertificado::CNPJ;
+    int nsu = 0;
+    int quantidade = 1;
+    long long centavos = 10000;
     std::vector<std::string> comandos;
     for (size_t i = 0; i < argumentos.size(); ++i)
     {
@@ -894,6 +1377,14 @@ int Executar(const std::vector<std::string> &argumentos)
             offline = true;
         else if (opcao == "--qrcode")
             versaoQrCode = Util::Inteiro(valor(), 2, 3, opcao);
+        else if (opcao == "--cnpj")
+            interessado = ClassNotaRecebida::LerDocumento(valor());
+        else if (opcao == "--nsu")
+            nsu = Util::Inteiro(valor(), 0, 999999999, opcao);
+        else if (opcao == "--quantidade")
+            quantidade = Util::Inteiro(valor(), 1, ClassNotaRecebida::QUANTIDADE_MAXIMA, opcao);
+        else if (opcao == "--valor")
+            centavos = ClassNotaRecebida::LerValor(valor());
         else if (opcao.compare(0, 2, "--") == 0)
             throw MockException("Opção desconhecida: " + opcao + ". Use --ajuda.");
         else
@@ -902,11 +1393,13 @@ int Executar(const std::vector<std::string> &argumentos)
 
     const std::string comando = comandos.empty() ? "teste" : comandos[0];
     static const std::map<std::string, size_t> valores = {{"consultar", 1}, {"recibo", 1}, {"cancelar", 1},
-                                                          {"corrigir", 2},  {"inutilizar", 3}, {"substituir", 2}};
+                                                          {"corrigir", 2},  {"inutilizar", 3}, {"substituir", 2},
+                                                          {"receber", 1},   {"baixar", 1},   {"manifestar", 2}};
     const auto esperados = valores.find(comando);
     if (!comandos.empty() && comandos.size() - 1 != (esperados == valores.end() ? 0 : esperados->second))
         throw MockException("Quantidade errada de valores em " + comando + ". Use --ajuda.");
-    if ((comando == "consultar" || comando == "cancelar" || comando == "corrigir" || comando == "substituir") &&
+    static const std::set<std::string> comChave = {"consultar", "cancelar", "corrigir", "substituir", "baixar", "manifestar"};
+    if (comChave.count(comando) != 0 &&
         (!Util::FormatoChave(comandos[1]) || (comando == "substituir" && !Util::FormatoChave(comandos[2]))))
         throw MockException("A chave de acesso precisa ter 44 caracteres, sem espaços.");
     nfce = nfce || comando == "substituir"; // só existe na NFC-e
@@ -918,6 +1411,8 @@ int Executar(const std::vector<std::string> &argumentos)
     if (comando == "teste")
         return Testar(cliente);
     cliente.Usar(nfce ? "nfce" : svc);
+    if (interessado != ClassCertificado::CNPJ)
+        cliente.Identificar(Certificado(interessado));
     const std::string cnpj = ClassCertificado::CNPJ;
     // A nota do modelo escolhido, já assinada.
     const auto assinar = [&](const std::string &xml) {
@@ -976,6 +1471,45 @@ int Executar(const std::vector<std::string> &argumentos)
         faixa.uf = uf;
         faixa.modelo = nfce ? "65" : "55";
         Mostrar(cliente.Inutilizar(cliente.Assinar(faixa.Xml())));
+    }
+    else if (comando == "receber")
+    {
+        const std::string empresa = ClassNotaRecebida::LerDocumento(comandos[1]);
+        for (int i = 0; i < quantidade; ++i)
+        {
+            const ClassNotaTeste nota = ClassNotaRecebida::Criar(empresa, centavos);
+            const std::string retorno = cliente.Autorizar({nota.xml}, true);
+            Mostrar(retorno);
+            if (Valor(retorno, "protNFe/infProt/cStat") != "100")
+                return 1;
+        }
+    }
+    else if (comando == "distribuir")
+        MostrarDocumentos(cliente.DocumentosDepois(interessado, nsu));
+    else if (comando == "baixar")
+    {
+        const std::string retorno = cliente.Baixar(interessado, comandos[1]);
+        MostrarDocumentos(retorno);
+        const std::vector<DocumentoDfe> documentos = ClassDocZip::Ler(retorno);
+        if (documentos.empty())
+            return 1;
+        const bool completa = documentos[0].esquema.compare(0, 7, "procNFe") == 0;
+        const std::string arquivo = comandos[1] + (completa ? "-procNFe.xml" : "-resNFe.xml");
+        Util::GravarArquivo(arquivo, documentos[0].xml);
+        std::cout << "Gravado em " << arquivo << "\n";
+        if (!completa)
+            std::cout << "É só o resumo: para baixar a nota, use antes manifestar " << comandos[1] << " ciencia\n";
+    }
+    else if (comando == "manifestar")
+    {
+        static const std::map<std::string, std::string> tipos = {
+            {"confirmacao", "210200"}, {"ciencia", "210210"}, {"desconhecimento", "210220"}, {"nao-realizada", "210240"}};
+        const auto tipo = tipos.find(comandos[2]);
+        if (tipo == tipos.end())
+            throw MockException("Tipo inválido em manifestar: use ciencia, confirmacao, desconhecimento ou nao-realizada.");
+        const int anteriores = ContarEventos(cliente.Consultar(comandos[1]), tipo->second);
+        const ClassEventoTeste evento = ClassEventoTeste::Manifestar(comandos[1], tipo->second, interessado, anteriores + 1);
+        Mostrar(cliente.Manifestar(Cliente::PedidoEventos({cliente.Assinar(evento.Xml())})));
     }
     else
         throw MockException("Comando inválido. Use --ajuda.");

@@ -2,6 +2,7 @@
 
 #include "ClassServidor.h"
 #include "FrameBasico.h"
+#include "FrameNotaRecebida.h"
 
 #include <wx/choice.h>
 #include <wx/listctrl.h>
@@ -39,11 +40,19 @@ private:
     void Simular(const std::function<void(ClassSimulacao::Opcoes &)> &mudanca);
     void MostrarSimulacao(); // acerta os controles pelo que está valendo
     void MostrarResumo();
+    // O 656 da distribuição de DF-e.
+    wxSizer *CriarConsumo(wxWindow *pai);
+    // O quadro de baixo, que cresce quando há documentos da distribuição.
+    wxPanel *CriarResultado(wxWindow *pai);
+    void AcertarResultado(bool documentos);
     wxPanel *CriarTexto(wxWindow *pai, const wxString &titulo, wxTextCtrl *&texto);
     void MudarSituacao(Situacao situacao);
     void Parar();
     void Limpar();
     void AbrirPasta();
+    // Pede os dados e autoriza notas de um fornecedor fictício para a empresa.
+    void ReceberNotas();
+    void IncluirPedido(const Pedido &pedido);
     void IncluirNovos();
     int Selecionado() const;
     void Selecionar(int linha);
@@ -74,7 +83,9 @@ private:
     wxSpinCtrl *m_edtRecibo;
     wxCheckBox *m_chkCnpj;
     wxCheckBox *m_chkSvc;
-    wxChoice *m_cmbModelos;
+    wxChoice *m_cmbOnde;
+    wxCheckBox *m_chkConsumo;
+    wxSpinCtrl *m_edtBloqueio;
     wxSpinCtrl *m_edtIdCsc;
     wxTextCtrl *m_edtCsc;
     wxStaticText *m_lblSimulacao;
@@ -82,6 +93,10 @@ private:
     wxTextCtrl *m_txtRecebido;
     wxTextCtrl *m_txtResposta;
     wxTextCtrl *m_txtResultado;
+    wxSplitterWindow *m_divisaoResultado;
+    int m_alturas[2]; // do Resultado, sem e com documentos: a que a pessoa arrastar
+    bool m_comDocumentos = false;
+    FrameNotaRecebida::Dados m_recebida; // os da última vez
 
     ClassServidor m_servidor; // o último: para antes de o resto ser destruído
 };

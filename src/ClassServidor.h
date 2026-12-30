@@ -34,7 +34,7 @@ struct Pedido
 };
 
 // Servidor HTTPS. Os caminhos são os mesmos da SVRS, com /nfce na frente para a NFC-e e, na contingência, os da SVC-AN e da SVC-RS
-// depois de /svc-an e /svc-rs: no ERP, só muda o começo do endereço.
+// depois de /svc-an e /svc-rs. O Ambiente Nacional usa /an: no ERP, só muda o começo do endereço.
 class ClassServidor
 {
 public:
@@ -63,11 +63,11 @@ private:
     struct Servico
     {
         std::string nome;
-        std::string rotulo; // o nome e quem atende: NF-e, NFC-e ou uma SVC
+        std::string rotulo; // o nome e quem atende: NF-e, NFC-e, uma SVC ou o Ambiente Nacional
         std::string caminho;
         bool grava; // recebe notas, eventos ou inutilizações, e não uma consulta
         std::function<ClassSimulacao::Situacao()> situacao; // a simulada, se valer para este endereço
-        std::function<Resposta(const std::string &)> atender;
+        std::function<Resposta(const std::string &, const DonoCertificado &)> atender;
     };
     struct Http; // a cpp-httplib fica só no .cpp
 

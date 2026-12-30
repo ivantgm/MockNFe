@@ -78,21 +78,25 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="ClassAssinatura.cpp" />
     <ClCompile Include="ClassEventoTeste.cpp" />
-    <ClCompile Include="ClassNotaTeste.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="..\src\ClassAssinatura.cpp" />
     <ClCompile Include="..\src\ClassCertificado.cpp" />
+    <ClCompile Include="..\src\ClassDocZip.cpp" />
+    <ClCompile Include="..\src\ClassNotaRecebida.cpp" />
+    <ClCompile Include="..\src\ClassNotaTeste.cpp" />
     <ClCompile Include="..\src\ClassSoap.cpp" />
     <ClCompile Include="..\src\ClassXml.cpp" />
     <ClCompile Include="..\src\Util.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="ClassAssinatura.h" />
     <ClInclude Include="ClassEventoTeste.h" />
-    <ClInclude Include="ClassNotaTeste.h" />
+    <ClInclude Include="..\src\ClassAssinatura.h" />
     <ClInclude Include="..\src\ClassCertificado.h" />
+    <ClInclude Include="..\src\ClassDocZip.h" />
     <ClInclude Include="..\src\ClassException.h" />
+    <ClInclude Include="..\src\ClassNotaRecebida.h" />
+    <ClInclude Include="..\src\ClassNotaTeste.h" />
     <ClInclude Include="..\src\ClassSoap.h" />
     <ClInclude Include="..\src\ClassXml.h" />
     <ClInclude Include="..\src\Util.h" />

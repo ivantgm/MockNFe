@@ -109,6 +109,12 @@ std::string ClassAssinatura::Assinar(const std::string &original, const std::str
     return assinada;
 }
 
+bool ClassAssinatura::DigestConfere(const std::string &assinada)
+{
+    const ClassXml xml(assinada);
+    return ClassXml::Valor(xml.Raiz(), "Signature/SignedInfo/Reference/DigestValue") == Resumo(xml.Canonico(xml.Raiz()->children));
+}
+
 std::string ClassAssinatura::QrCode(const std::string &assinada, int versao, const std::string &pemChave, int idCsc,
                                     const std::string &csc)
 {

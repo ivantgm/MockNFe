@@ -12,6 +12,9 @@
     <ClCompile Include="AppMockNFe.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
+    <ClCompile Include="ClassAssinatura.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
     <ClCompile Include="ClassBanco.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
@@ -21,13 +24,31 @@
     <ClCompile Include="ClassConferencia.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
+    <ClCompile Include="ClassConsumo.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassDistribuicao.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassDocZip.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
     <ClCompile Include="ClassEsquemas.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassNotaRecebida.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassNotaTeste.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
     <ClCompile Include="ClassResposta.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
     <ClCompile Include="ClassSefaz.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
+    <ClCompile Include="ClassSefazDistribuicao.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
     <ClCompile Include="ClassSefazEventos.cpp">
@@ -45,6 +66,9 @@
     <ClCompile Include="ClassXml.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
+    <ClCompile Include="FrameNotaRecebida.cpp">
+      <Filter>Fontes</Filter>
+    </ClCompile>
     <ClCompile Include="FramePrincipal.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
@@ -59,6 +83,9 @@
     <ClInclude Include="AppMockNFe.h">
       <Filter>Fontes</Filter>
     </ClInclude>
+    <ClInclude Include="ClassAssinatura.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
     <ClInclude Include="ClassBanco.h">
       <Filter>Fontes</Filter>
     </ClInclude>
@@ -68,7 +95,22 @@
     <ClInclude Include="ClassConferencia.h">
       <Filter>Fontes</Filter>
     </ClInclude>
+    <ClInclude Include="ClassConsumo.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassDistribuicao.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassDocZip.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
     <ClInclude Include="ClassEsquemas.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassNotaRecebida.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="ClassNotaTeste.h">
       <Filter>Fontes</Filter>
     </ClInclude>
     <ClInclude Include="ClassResposta.h">
@@ -93,6 +135,9 @@
       <Filter>Fontes</Filter>
     </ClInclude>
     <ClInclude Include="FrameBasico.h">
+      <Filter>Fontes</Filter>
+    </ClInclude>
+    <ClInclude Include="FrameNotaRecebida.h">
       <Filter>Fontes</Filter>
     </ClInclude>
     <ClInclude Include="FramePrincipal.h">

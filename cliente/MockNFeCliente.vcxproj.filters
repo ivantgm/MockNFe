@@ -9,19 +9,25 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="ClassAssinatura.cpp">
-      <Filter>Fontes</Filter>
-    </ClCompile>
     <ClCompile Include="ClassEventoTeste.cpp">
-      <Filter>Fontes</Filter>
-    </ClCompile>
-    <ClCompile Include="ClassNotaTeste.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
     <ClCompile Include="main.cpp">
       <Filter>Fontes</Filter>
     </ClCompile>
+    <ClCompile Include="..\src\ClassAssinatura.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
     <ClCompile Include="..\src\ClassCertificado.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ClassDocZip.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ClassNotaRecebida.cpp">
+      <Filter>Comum</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\ClassNotaTeste.cpp">
       <Filter>Comum</Filter>
     </ClCompile>
     <ClCompile Include="..\src\ClassSoap.cpp">
@@ -35,19 +41,25 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="ClassAssinatura.h">
-      <Filter>Fontes</Filter>
-    </ClInclude>
     <ClInclude Include="ClassEventoTeste.h">
       <Filter>Fontes</Filter>
     </ClInclude>
-    <ClInclude Include="ClassNotaTeste.h">
-      <Filter>Fontes</Filter>
+    <ClInclude Include="..\src\ClassAssinatura.h">
+      <Filter>Comum</Filter>
     </ClInclude>
     <ClInclude Include="..\src\ClassCertificado.h">
       <Filter>Comum</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\ClassDocZip.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\ClassException.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ClassNotaRecebida.h">
+      <Filter>Comum</Filter>
+    </ClInclude>
+    <ClInclude Include="..\src\ClassNotaTeste.h">
       <Filter>Comum</Filter>
     </ClInclude>
     <ClInclude Include="..\src\ClassSoap.h">

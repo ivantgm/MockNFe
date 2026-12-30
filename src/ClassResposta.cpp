@@ -28,6 +28,23 @@ std::string ClassResposta::Inicio(int codigo, const std::string &motivo)
            Tag("cStat", std::to_string(codigo)) + Tag("xMotivo", Util::Motivo(motivo));
 }
 
+std::string ClassResposta::ProtNFe(const std::string &chave, const std::string &dataHora, const std::string &protocolo,
+                                   const std::string &digest, int codigo, const std::string &motivo)
+{
+    std::string xml = "<protNFe versao=\"4.00\"><infProt>" + Tag("tpAmb", HOMOLOGACAO) +
+                      Tag("verAplic", VERSAO_APLICATIVO) + Tag("chNFe", chave) + Tag("dhRecbto", dataHora);
+    if (!protocolo.empty())
+        xml += Tag("nProt", protocolo);
+    if (!digest.empty())
+        xml += Tag("digVal", digest);
+    return xml + Tag("cStat", std::to_string(codigo)) + Tag("xMotivo", Util::Motivo(motivo)) + "</infProt></protNFe>";
+}
+
+std::string ClassResposta::ProtNFe(const Nota &nota)
+{
+    return ProtNFe(nota.chave, nota.dataHora, nota.protocolo, nota.digest, 100, AUTORIZADO);
+}
+
 std::string ClassResposta::Resumo(int codigo, const std::string &motivo, const std::string &detalhe)
 {
     return std::to_string(codigo) + " " + motivo + (detalhe.empty() ? "" : " (" + detalhe + ")");

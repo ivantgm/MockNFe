@@ -123,7 +123,9 @@ ClassCertificado::Teste ClassCertificado::CriarTeste(const std::string &nome, co
                                                      int fim)
 {
     const Chave chave = CriarChave();
-    const std::string nomes = nomeAlternativo.empty() ? "DNS:teste.invalid" : "otherName:2.16.76.1.3.3;" + nomeAlternativo;
+    const bool comCampo = nomeAlternativo.find(';') != std::string::npos;
+    const std::string nomes = nomeAlternativo.empty() ? "DNS:teste.invalid"
+                                                      : "otherName:" + (comCampo ? "" : std::string("2.16.76.1.3.3;")) + nomeAlternativo;
     return ParaPem(CriarCertificado(chave.get(), nome, "clientAuth", nomes, inicio, fim).get(), chave.get());
 }
 

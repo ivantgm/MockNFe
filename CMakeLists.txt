@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(OpenSSL REQUIRED)
 find_package(LibXml2 REQUIRED)
 find_package(SQLite3 REQUIRED)
+find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 find_package(wxWidgets REQUIRED COMPONENTS core base)
 find_path(HTTPLIB_INCLUDE_DIR httplib.h)
@@ -34,14 +35,18 @@ if(NOT httplib_serve)
 endif()
 
 add_library(MockNFeComum STATIC
+    src/ClassAssinatura.cpp
     src/ClassCertificado.cpp
+    src/ClassDocZip.cpp
+    src/ClassNotaRecebida.cpp
+    src/ClassNotaTeste.cpp
     src/ClassSoap.cpp
     src/ClassXml.cpp
     src/Util.cpp)
 target_include_directories(MockNFeComum PUBLIC src)
 # Antes das pastas do sistema, onde pode estar a antiga.
 target_include_directories(MockNFeComum BEFORE PUBLIC ${httplib_incluir})
-target_link_libraries(MockNFeComum PUBLIC OpenSSL::SSL OpenSSL::Crypto LibXml2::LibXml2 Threads::Threads)
+target_link_libraries(MockNFeComum PUBLIC OpenSSL::SSL OpenSSL::Crypto LibXml2::LibXml2 ZLIB::ZLIB Threads::Threads)
 if(httplib_biblioteca)
     target_link_libraries(MockNFeComum PUBLIC ${httplib_biblioteca})
 endif()
@@ -58,12 +63,16 @@ add_executable(MockNFe WIN32
     src/AppMockNFe.cpp
     src/ClassBanco.cpp
     src/ClassConferencia.cpp
+    src/ClassConsumo.cpp
+    src/ClassDistribuicao.cpp
     src/ClassEsquemas.cpp
     src/ClassResposta.cpp
     src/ClassSefaz.cpp
+    src/ClassSefazDistribuicao.cpp
     src/ClassSefazEventos.cpp
     src/ClassServidor.cpp
     src/ClassSimulacao.cpp
+    src/FrameNotaRecebida.cpp
     src/FramePrincipal.cpp)
 target_include_directories(MockNFe SYSTEM PRIVATE ${wxWidgets_INCLUDE_DIRS})
 target_compile_definitions(MockNFe PRIVATE ${wxWidgets_DEFINITIONS})
@@ -77,9 +86,7 @@ add_custom_command(TARGET MockNFe POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_di
 
 add_executable(MockNFeCliente
     cliente/main.cpp
-    cliente/ClassAssinatura.cpp
-    cliente/ClassEventoTeste.cpp
-    cliente/ClassNotaTeste.cpp)
+    cliente/ClassEventoTeste.cpp)
 target_link_libraries(MockNFeCliente PRIVATE MockNFeComum)
 
 # Faz o Windows entregar os caminhos com acento em UTF-8.

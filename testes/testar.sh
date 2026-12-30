@@ -17,7 +17,16 @@ errado() { echo "  ERRADO  $1"; falhas=$((falhas + 1)); }
 
 for arquivo in "$tmp"/xml/*.xml; do
     raiz=$(basename "$arquivo" .xml | cut -d- -f2)
-    case $raiz in nfeProc) nome=procNFe_v4.00;; *Evento) nome=${raiz}_v1.00;; *) nome=${raiz}_v4.00;; esac
+    case $raiz in
+    nfeProc) nome=procNFe_v4.00;;
+    distDFeInt|retDistDFeInt|resNFe|resEvento) nome=${raiz}_v1.01;;
+    procEventoNFe)
+        case $(xmllint --xpath 'string(//*[local-name()="tpEvento"])' "$arquivo") in
+        110110) nome=procCCeNFe_v1.00;; 110111) nome=procEventoCancNFe_v1.00;; *) nome=procConfRecebtoNFe_v1.00;;
+        esac;;
+    *Evento) nome=${raiz}_v1.00;;
+    *) nome=${raiz}_v4.00;;
+    esac
     esquema=$esquemas/$nome.xsd
     if saida=$(xmllint --nonet --noout --schema "$esquema" "$arquivo" 2>&1); then certo "esquema de $(basename "$arquivo")"
     else errado "esquema de $(basename "$arquivo"): $saida"; fi
@@ -26,7 +35,11 @@ done
 for arquivo in "$tmp"/xml/*-nfeProc.xml; do
     nome=$(basename "$arquivo")
     xmllint --xpath '/*/*[local-name()="NFe"]' "$arquivo" > "$tmp/nota.xml"
-    if xmlsec1 --verify --enabled-key-data x509 --trusted-pem "$tmp/dados/certificados/cliente.crt" \
+    # As notas baixadas da distribuição são de outros certificados de teste: confia no que está em cada uma.
+    { echo '-----BEGIN CERTIFICATE-----'
+      xmllint --xpath 'string(//*[local-name()="X509Certificate"])' "$arquivo" | tr -d ' \n' | fold -w 64; echo
+      echo '-----END CERTIFICATE-----'; } > "$tmp/nota.crt"
+    if xmlsec1 --verify --enabled-key-data x509 --trusted-pem "$tmp/nota.crt" \
         --id-attr:Id http://www.portalfiscal.inf.br/nfe:infNFe "$tmp/nota.xml" > "$tmp/xmlsec.log" 2>&1
     then certo "assinatura de $nome conferida pelo xmlsec1"; else errado "assinatura de $nome: $(cat "$tmp/xmlsec.log")"; fi
 done

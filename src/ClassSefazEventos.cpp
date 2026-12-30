@@ -1,4 +1,4 @@
-﻿// Os serviços de eventos (cancelamento e carta de correção) e de inutilização da ClassSefaz.
+﻿// Os serviços de eventos (cancelamento, carta de correção e manifestação do destinatário) e de inutilização da ClassSefaz.
 #include "ClassConferencia.h"
 #include "ClassException.h"
 #include "ClassResposta.h"
@@ -14,7 +14,9 @@ namespace
 const char *const CANCELAMENTO = "110111";
 const char *const SUBSTITUICAO = "110112"; // cancelamento da NFC-e que foi emitida de novo, em contingência
 const char *const CARTA_CORRECAO = "110110";
+const char *const ORGAO_NACIONAL = "91";   // o cOrgao da manifestação
 const int MAXIMO_CARTAS = 20;
+const int MAXIMO_MANIFESTACOES = 2; // de cada tipo, menos a ciência, que é uma só
 const int MAXIMO_INUTILIZAR = 10000;
 const int FOLGA = 5 * 60; // em segundos, para o relógio de quem envia
 
@@ -24,6 +26,14 @@ std::string NomeEvento(const std::string &tipo)
         return "Cancelamento";
     if (tipo == SUBSTITUICAO)
         return "Cancelamento por substituicao"; // como no esquema, sem acentos
+    if (tipo == ClassDistribuicao::CONFIRMACAO)
+        return "Confirmacao da Operacao";
+    if (tipo == ClassDistribuicao::CIENCIA)
+        return "Ciencia da Operacao";
+    if (tipo == ClassDistribuicao::DESCONHECIMENTO)
+        return "Desconhecimento da Operacao";
+    if (tipo == ClassDistribuicao::NAO_REALIZADA)
+        return "Operacao nao Realizada";
     return tipo == CARTA_CORRECAO ? "Carta de Correção" : "";
 }
 
@@ -45,10 +55,12 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
     const std::string nome = NomeEvento(tipo);
     const int sequencia = std::stoi(valor("nSeqEvento"));
     const std::string descricao = nome.empty() ? "Evento " + tipo : nome;
+    const bool nacional = autorizador == Autorizador::An;
+    const std::string orgao = nacional ? ORGAO_NACIONAL : chave.substr(0, 2);
 
     const auto responder = [&](int codigo, const std::string &motivo, const std::string &protocolo) {
         return "<retEvento versao=\"1.00\"><infEvento>" + Tag("tpAmb", HOMOLOGACAO) + Tag("verAplic", VERSAO_APLICATIVO) +
-               Tag("cOrgao", chave.substr(0, 2)) + Tag("cStat", std::to_string(codigo)) + Tag("xMotivo", Util::Motivo(motivo)) +
+               Tag("cOrgao", orgao) + Tag("cStat", std::to_string(codigo)) + Tag("xMotivo", Util::Motivo(motivo)) +
                Tag("chNFe", chave) + Tag("tpEvento", tipo) + (nome.empty() ? "" : Tag("xEvento", nome)) +
                Tag("nSeqEvento", std::to_string(sequencia)) + Tag("dhRegEvento", agora) +
                (protocolo.empty() ? "" : Tag("nProt", protocolo)) + "</infEvento></retEvento>";
@@ -58,16 +70,24 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
         SimularRejeicao();
         ConferirAmbiente(valor("tpAmb"));
         if (nome.empty())
-            throw RejeicaoException(491, "Rejeição: O tpEvento informado inválido", "o MockNFe só aceita 110110, 110111 e 110112");
+            throw RejeicaoException(491, "Rejeição: O tpEvento informado inválido", 
+                                    "o MockNFe só aceita 110110, 110111, 110112, 210200, 210210, 210220 e 210240");
+        if (ClassDistribuicao::Manifestacao(tipo) != nacional)
+            throw RejeicaoException(491, "Rejeição: O tpEvento informado inválido",
+                                    nacional ? "o Ambiente Nacional só recebe a manifestação do destinatário"
+                                             : "a manifestação do destinatário tem outro endereço, com /an");
         ConferirModelo(modelo, autorizador);
         if (tipo == CARTA_CORRECAO && modelo == "65")
             throw RejeicaoException(784, "Rejeição: NFC-e não permite o evento de Carta de Correção");
         if (tipo == SUBSTITUICAO && modelo != "65")
             throw RejeicaoException(491, "Rejeição: O tpEvento informado inválido", "o 110112 é só para a NFC-e");
-        if (valor("cOrgao") != chave.substr(0, 2))
-            throw RejeicaoException(455, "Rejeição: Órgão Autor do evento diferente da UF da Chave de Acesso");
+        if (valor("cOrgao") != orgao)
+            throw RejeicaoException(455, "Rejeição: Órgão Autor do evento diferente da UF da Chave de Acesso",
+                                    nacional ? "na manifestação, é o 91" : "");
         if (valor("verEvento") != VERSAO_EVENTO)
             throw RejeicaoException(492, "Rejeição: O verEvento informado inválido");
+        if (tipo == ClassDistribuicao::NAO_REALIZADA && valor("detEvento/xJust").empty())
+            throw RejeicaoException(595, "Rejeição: Obrigatória a informação da justificativa do evento.");
         ConferirEsquema(ClassXml(xml.Canonico(ClassXml::Procurar(xml.Raiz(), "infEvento/detEvento"))), 493,
                         "Rejeição: Evento não atende o Schema XML específico", "e" + tipo);
         ClassConferencia::Assinatura(xml, "infEvento", valor("CNPJ"), m_simulacao.Ler().conferirCnpj);
@@ -76,7 +96,10 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
             "ID" + tipo + chave + Completar(std::to_string(sequencia), 2))
             throw RejeicaoException(572, "Rejeição: Erro Atributo ID do evento não corresponde a concatenação dos campos "
                                          "(\"ID\" + tpEvento + chNFe + nSeqEvento)");
-        if (sequencia > (tipo == CARTA_CORRECAO ? MAXIMO_CARTAS : 1))
+        const int maximo = tipo == CARTA_CORRECAO                          ? MAXIMO_CARTAS
+                           : nacional && tipo != ClassDistribuicao::CIENCIA ? MAXIMO_MANIFESTACOES
+                                                                            : 1;
+        if (sequencia < 1 || sequencia > maximo)
             throw RejeicaoException(594, "Rejeição: O número de sequencia do evento informado é maior que o permitido");
 
         const auto nota = m_banco.Procurar(chave);
@@ -86,7 +109,10 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
         const auto daNota = [&xmlNota](const std::string &campo) {
             return ClassXml::Valor(xmlNota.Raiz(), "infNFe/" + campo);
         };
-        if (valor("CNPJ") + valor("CPF") != daNota("emit/CNPJ") + daNota("emit/CPF"))
+        if (nacional && valor("CNPJ") + valor("CPF") != daNota("dest/CNPJ") + daNota("dest/CPF"))
+            throw RejeicaoException(575, "Rejeição: O autor do evento diverge do destinatário da NF-e",
+                                    "o da nota é " + daNota("dest/CNPJ") + daNota("dest/CPF"));
+        if (!nacional && valor("CNPJ") + valor("CPF") != daNota("emit/CNPJ") + daNota("emit/CPF"))
             throw RejeicaoException(574, "Rejeição: O autor do evento diverge do emissor da NF-e");
         const long long data = Util::Instante(valor("dhEvento"));
         if (data < Util::Instante(daNota("ide/dhEmi")))
@@ -95,9 +121,13 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
             throw RejeicaoException(578, "Rejeição: A data do evento não pode ser maior que a data do processamento");
         if (m_banco.TemEvento(chave, tipo, sequencia))
             throw RejeicaoException(573, "Rejeição: Duplicidade de Evento");
-        if (Cancelada(chave))
+        if (nacional)
+            ConferirManifestacao(tipo, *nota);
+        else if (Cancelada(chave))
             throw RejeicaoException(580, "Rejeição: O evento exige uma NF-e autorizada", "a nota está cancelada");
-        if (tipo != CARTA_CORRECAO)
+        if (tipo == CANCELAMENTO && m_banco.UltimaManifestacao(chave) == ClassDistribuicao::CONFIRMACAO)
+            throw RejeicaoException(221, "Rejeição: Confirmado o recebimento da NF-e pelo destinatário");
+        if (tipo == CANCELAMENTO || tipo == SUBSTITUICAO)
         {
             if (valor("detEvento/nProt") != nota->protocolo)
                 throw RejeicaoException(222, "Rejeição: Protocolo de Autorização de Uso difere do cadastrado",
@@ -120,9 +150,11 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
         }
 
         const std::string motivo = "Evento registrado e vinculado a NF-e";
-        const std::string protocolo = NovoProtocolo(nota->protocolo[0], chave.substr(0, 2));
+        const std::string protocolo = NovoProtocolo(nacional ? '8' : nota->protocolo[0], orgao);
         const std::string retorno = responder(135, motivo, protocolo);
-        m_banco.IncluirEvento({chave, tipo, sequencia, xmlEvento, retorno});
+        const Evento evento{chave, tipo, sequencia, xmlEvento, retorno};
+        m_banco.IncluirEvento(evento);
+        m_distribuicao.Registrado(*nota, evento);
         return {chave, retorno, descricao + ": " + Resumo(135, motivo)};
     }
     catch (const RejeicaoException &e)
@@ -131,9 +163,28 @@ ClassSefaz::EventoProcessado ClassSefaz::ProcessarEvento(const std::string &xmlE
     }
 }
 
+void ClassSefaz::ConferirManifestacao(const std::string &tipo, const Nota &nota)
+{
+    const bool ciencia = tipo == ClassDistribuicao::CIENCIA;
+    const std::string ultima = m_banco.UltimaManifestacao(nota.chave);
+    if (ciencia && !ultima.empty() && ultima != ClassDistribuicao::CIENCIA)
+        throw RejeicaoException(655, "Rejeição: Evento de Ciência da Emissão informado após a manifestação final do destinatário");
+    if (ciencia && Cancelada(nota.chave))
+        throw RejeicaoException(650, "Rejeição: Evento de \"Ciência da Emissão\" para NF-e Cancelada ou Denegada");
+    if (tipo == ClassDistribuicao::DESCONHECIMENTO && Cancelada(nota.chave))
+        throw RejeicaoException(651, "Rejeição: Evento de \"Desconhecimento da Operação\" para NF-e Cancelada ou Denegada");
+    const ClassSimulacao::Opcoes opcoes = m_simulacao.Ler();
+    const std::optional<int> simulado = ciencia ? opcoes.prazoCiencia : opcoes.prazoManifestacao;
+    const int prazo = simulado.value_or(ciencia ? ClassSimulacao::PRAZO_CIENCIA : ClassSimulacao::PRAZO_MANIFESTACAO);
+    if (Util::Instante(Util::DataHora()) - Util::Instante(nota.dataHora) > prazo)
+        throw RejeicaoException(596, "Rejeição: Evento apresentado fora do prazo: " +
+                                         (simulado ? std::to_string(prazo) + " segundos" : std::to_string(prazo / 86400) + " dias"),
+                                "autorizada em " + nota.dataHora);
+}
+
 Resposta ClassSefaz::RegistrarEvento(const std::string &pedido, Autorizador autorizador)
 {
-    std::string uf = UF_PADRAO;
+    std::string uf = autorizador == Autorizador::An ? ORGAO_NACIONAL : UF_PADRAO;
     std::string lote = "0";
     int codigo = 128;
     std::string motivo = "Lote de Evento Processado";
@@ -149,7 +200,7 @@ Resposta ClassSefaz::RegistrarEvento(const std::string &pedido, Autorizador auto
         if (!idLote.empty() && idLote.size() <= 15 && idLote.find_first_not_of("0123456789") == std::string::npos)
             lote = idLote;
         const std::string ufChave = nos.empty() ? "" : ClassXml::Valor(nos[0], "infEvento/chNFe").substr(0, 2);
-        if (UfValida(ufChave))
+        if (autorizador != Autorizador::An && UfValida(ufChave))
             uf = ufChave;
         ConferirServico(autorizador);
         for (const xmlNodePtr no : nos)

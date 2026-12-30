@@ -12,8 +12,8 @@ std::string ClassSimulacao::Opcoes::Resumo() const
         incluir("não responde");
     else if (situacao == Situacao::AutorizarSemResponder)
         incluir("autoriza e não responde");
-    if (situacao != Situacao::Normal && modelos != Modelos::Ambos)
-        texto += modelos == Modelos::Nfe ? ", só a NF-e" : ", só a NFC-e";
+    if (situacao != Situacao::Normal && onde != Onde::Todos)
+        texto += onde == Onde::Nfe ? ", só a NF-e" : onde == Onde::Nfce ? ", só a NFC-e" : ", só o Ambiente Nacional";
     if (demora > 0)
         incluir("demora de " + std::to_string(demora) + " s");
     if (rejeitar != Rejeitar::Nao)
@@ -26,6 +26,15 @@ std::string ClassSimulacao::Opcoes::Resumo() const
         incluir("SVC desativada");
     if (prazoCancelamento)
         incluir("cancelamento em até " + std::to_string(*prazoCancelamento) + " s");
+    if (prazoCiencia)
+        incluir("ciência em até " + std::to_string(*prazoCiencia) + " s");
+    if (prazoManifestacao)
+        incluir("manifestação em até " + std::to_string(*prazoManifestacao) + " s");
+    if (prazoDownload)
+        incluir("download em até " + std::to_string(*prazoDownload) + " s");
+    if (consumoIndevido)
+        incluir("consumo indevido (656), " +
+                (tempoBloqueio % 60 == 0 ? std::to_string(tempoBloqueio / 60) + " min" : std::to_string(tempoBloqueio) + " s"));
     return texto;
 }
 

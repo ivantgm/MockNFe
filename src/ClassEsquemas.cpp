@@ -78,10 +78,11 @@ ClassEsquemas::ClassEsquemas(const std::filesystem::path &pasta)
         const bool rede = endereco.compare(0, 4, "http") == 0 || endereco.compare(0, 3, "ftp") == 0;
         return rede ? nullptr : padrao(url, id, contexto);
     });
-    // Os três últimos são só o detEvento, que o envEvento aceita com qualquer conteúdo.
+    // Os que começam com "e" e o número são só o detEvento, que o envEvento aceita com qualquer conteúdo.
     for (const std::string nome : {"enviNFe_v4.00", "consReciNFe_v4.00", "consSitNFe_v4.00", "consStatServ_v4.00",
                                    "inutNFe_v4.00", "envEvento_v1.00", "e110110_v1.00", "e110111_v1.00",
-                                   "e110112_v1.00"})
+                                   "e110112_v1.00", "e210200_v1.00", "e210210_v1.00", "e210220_v1.00", "e210240_v1.00",
+                                   "distDFeInt_v1.01"})
     {
         const std::filesystem::path arquivo = pasta / (nome + ".xsd");
         if (!std::filesystem::exists(arquivo))

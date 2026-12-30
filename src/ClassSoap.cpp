@@ -31,8 +31,9 @@ std::string SemConteudo(const std::string &envelope, const std::string &elemento
     return envelope.substr(0, inicio + 1) + envelope.substr(fecha);
 }
 
-// O conteúdo do elemento do corpo, sem passar pela libxml2, para não mudar o que foi assinado.
-std::string Conteudo(const std::string &envelope, const std::string &elemento, const std::string &ns)
+// O conteúdo do elemento do corpo, ou do que está em volta dele, se houver, sem passar pela libxml2, para não mudar o que foi assinado.
+std::string Conteudo(const std::string &envelope, const std::string &elemento, const std::string &ns,
+                     const std::string &emVolta = "")
 {
     std::unique_ptr<ClassXml> xml;
     try
@@ -55,7 +56,9 @@ std::string Conteudo(const std::string &envelope, const std::string &elemento, c
     const xmlNodePtr corpo = ClassXml::Filho(xml->Raiz(), "Body");
     if (ClassXml::Filho(corpo, "nfeDadosMsgZip"))
         throw SoapException("O MockNFe ainda não aceita a mensagem compactada (nfeDadosMsgZip).");
-    const xmlNodePtr mensagem = ClassXml::Filho(corpo, elemento);
+    if (!emVolta.empty() && !ClassXml::Filho(corpo, emVolta))
+        throw SoapException("O envelope SOAP não tem o elemento " + emVolta + ".");
+    const xmlNodePtr mensagem = ClassXml::Filho(emVolta.empty() ? corpo : ClassXml::Filho(corpo, emVolta), elemento);
     if (!mensagem)
         throw SoapException("O envelope SOAP não tem o elemento " + elemento + ".");
     if (!ns.empty() && ClassXml::Namespace(mensagem) != ns)
@@ -81,21 +84,29 @@ std::string Conteudo(const std::string &envelope, const std::string &elemento, c
 
 std::string ClassSoap::LerPedido(const std::string &envelope, const std::string &servico)
 {
-    return Conteudo(envelope, "nfeDadosMsg", NamespaceServico(servico));
+    return Conteudo(envelope, "nfeDadosMsg", NamespaceServico(servico), servico == DISTRIBUICAO ? "nfeDistDFeInteresse" : "");
 }
 
 std::string ClassSoap::Pedido(const std::string &servico, const std::string &xml)
 {
+    if (servico == DISTRIBUICAO)
+        return Envelope("<nfeDistDFeInteresse xmlns=\"" + NamespaceServico(servico) + "\"><nfeDadosMsg>" + xml +
+                        "</nfeDadosMsg></nfeDistDFeInteresse>");
     return Envelope("<nfeDadosMsg xmlns=\"" + NamespaceServico(servico) + "\">" + xml + "</nfeDadosMsg>");
 }
 
 std::string ClassSoap::LerResposta(const std::string &envelope)
 {
+    if (envelope.find("nfeDistDFeInteresseResponse") != std::string::npos)
+        return Util::Aparar(Conteudo(envelope, "nfeDistDFeInteresseResult", "", "nfeDistDFeInteresseResponse"));
     return Util::Aparar(Conteudo(envelope, "nfeResultMsg", ""));
 }
 
 std::string ClassSoap::Resposta(const std::string &servico, const std::string &xml)
 {
+    if (servico == DISTRIBUICAO)
+        return Envelope("<nfeDistDFeInteresseResponse xmlns=\"" + NamespaceServico(servico) + "\"><nfeDistDFeInteresseResult>" +
+                        xml + "</nfeDistDFeInteresseResult></nfeDistDFeInteresseResponse>");
     return Envelope("<nfeResultMsg xmlns=\"" + NamespaceServico(servico) + "\">" + xml + "</nfeResultMsg>");
 }
 

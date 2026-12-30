@@ -30,7 +30,8 @@ Simulações, que na janela ficam no grupo Simular:
 
   --situacao QUAL      normal, 108 (paralisado momentaneamente), 109 (paralisado sem
                        previsão), nao-responder ou autorizar-sem-responder
-  --situacao-em QUAL   onde a situação vale: nfe, nfce ou ambas (padrão)
+  --situacao-em QUAL   onde a situação vale: nfe, nfce, an (o Ambiente Nacional) ou
+                       todos (padrão)
   --demora SEGUNDOS    espera antes de processar, de 0 a 120
   --rejeitar-proxima CODIGO
   --rejeitar-todas CODIGO
@@ -43,6 +44,15 @@ Simulações, que na janela ficam no grupo Simular:
   --prazo-cancelamento SEGUNDOS
                        para testar o 501 sem esperar o prazo, que é de 24 horas na
                        NF-e, 30 minutos na NFC-e e 168 horas na substituição
+  --prazo-ciencia SEGUNDOS
+  --prazo-manifestacao SEGUNDOS
+                       o mesmo para o 596, que é de 10 dias na ciência e 90 dias nas outras
+                       manifestações do destinatário
+  --prazo-download SEGUNDOS
+                       o mesmo para o 632, que é de 90 dias
+  --consumo-indevido   a distribuição de DF-e bloqueia quem consulta demais, com o 656
+  --tempo-bloqueio SEGUNDOS
+                       quanto dura esse bloqueio (padrão: 3600)
 
 A situação não vale para a SVC: a contingência continua no ar.
 
@@ -96,14 +106,16 @@ ClassSimulacao::Situacao LerSituacao(const std::string &nome)
     throw MockException("Valor inválido em --situacao: " + nome + ". Use --ajuda.");
 }
 
-ClassSimulacao::Modelos LerModelos(const std::string &nome)
+ClassSimulacao::Onde LerOnde(const std::string &nome)
 {
     if (nome == "nfe")
-        return ClassSimulacao::Modelos::Nfe;
+        return ClassSimulacao::Onde::Nfe;
     if (nome == "nfce")
-        return ClassSimulacao::Modelos::Nfce;
-    if (nome == "ambas")
-        return ClassSimulacao::Modelos::Ambos;
+        return ClassSimulacao::Onde::Nfce;
+    if (nome == "an")
+        return ClassSimulacao::Onde::An;
+    if (nome == "todos" || nome == "ambas") // o nome de antes do Ambiente Nacional
+        return ClassSimulacao::Onde::Todos;
     throw MockException("Valor inválido em --situacao-em: " + nome + ". Use --ajuda.");
 }
 
@@ -143,7 +155,7 @@ int Executar(int argc, char **argv)
         else if (opcao == "--situacao")
             simular.situacao = LerSituacao(valor());
         else if (opcao == "--situacao-em")
-            simular.modelos = LerModelos(valor());
+            simular.onde = LerOnde(valor());
         else if (opcao == "--demora")
             simular.demora = Util::Inteiro(valor(), 0, ClassSimulacao::DEMORA_MAXIMA, opcao);
         else if (opcao == "--rejeitar-proxima" || opcao == "--rejeitar-todas")
@@ -162,6 +174,16 @@ int Executar(int argc, char **argv)
             simular.svcDesativada = true;
         else if (opcao == "--prazo-cancelamento")
             simular.prazoCancelamento = Util::Inteiro(valor(), 0, ClassSimulacao::PRAZO_SUBSTITUICAO, opcao);
+        else if (opcao == "--prazo-ciencia")
+            simular.prazoCiencia = Util::Inteiro(valor(), 0, ClassSimulacao::PRAZO_CIENCIA, opcao);
+        else if (opcao == "--prazo-manifestacao")
+            simular.prazoManifestacao = Util::Inteiro(valor(), 0, ClassSimulacao::PRAZO_MANIFESTACAO, opcao);
+        else if (opcao == "--prazo-download")
+            simular.prazoDownload = Util::Inteiro(valor(), 0, ClassSimulacao::PRAZO_DOWNLOAD, opcao);
+        else if (opcao == "--consumo-indevido")
+            simular.consumoIndevido = true;
+        else if (opcao == "--tempo-bloqueio")
+            simular.tempoBloqueio = Util::Inteiro(valor(), 1, ClassSimulacao::BLOQUEIO_MAXIMO, opcao);
         else if (opcao == "--csc-id")
             simular.idCsc = Util::Inteiro(valor(), 1, ClassSimulacao::ID_CSC_MAXIMO, opcao);
         else if (opcao == "--csc")

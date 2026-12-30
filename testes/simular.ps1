@@ -55,6 +55,73 @@ try {
     $r = Cliente '--nfce status'; Conferir 'só na NFC-e: a NFC-e' ($r -match 'não respondeu') $r
     Fechar
 
+    $empresa = '98765432000198'
+    foreach ($codigo in '108', 'nao-responder') {
+        Abrir "--situacao $codigo --situacao-em an"
+        $esperado = if ($codigo -eq '108') { '(?m)^108 ' } else { 'não respondeu' }
+        $r = Cliente status; Conferir "só no Ambiente Nacional ($codigo): a NF-e atende" ($r -match '^107 ') $r
+        $r = Cliente distribuir; Conferir "só no Ambiente Nacional ($codigo): a distribuição" ($r -match $esperado) $r
+        $r = Cliente autorizar; $chave = [regex]::Match($r, '[0-9]{44}').Value
+        $r = Cliente "manifestar $chave ciencia"; Conferir "só no Ambiente Nacional ($codigo): a manifestação" ($r -match $esperado) $r
+        Fechar
+    }
+
+    Abrir ''
+    $r = Cliente "receber $empresa --quantidade 3 --valor 1.234,56"
+    $recebidas = @([regex]::Matches($r, '(?m)^Nota: 100 .*') | ForEach-Object { [regex]::Match($r.Substring($_.Index), '[0-9]{44}').Value })
+    Conferir 'nota recebida: três autorizadas' ($recebidas.Count -eq 3) $r
+    $chave = $recebidas[0]
+    $r = Cliente "distribuir --cnpj $empresa"
+    Conferir 'distribuir mostra os três resumos' ($r -match '^138 ' -and [regex]::Matches($r, 'resumo da nota .* 1234\.56').Count -eq 3) $r
+    $r = Cliente "distribuir --cnpj $empresa --nsu 2"; Conferir 'distribuir a partir do NSU 2' ([regex]::Matches($r, 'resumo da nota').Count -eq 1) $r
+    Push-Location $tmp
+    try {
+        $r = Cliente "baixar $chave --cnpj $empresa"
+        Conferir 'baixar antes da ciência grava o resumo' ((Test-Path "$tmp\$chave-resNFe.xml") -and $r -match 'É só o resumo') $r
+        $r = Cliente "manifestar $chave ciencia --cnpj $empresa"; Conferir 'manifestar a ciência' ($r -match 'Evento: 135 ') $r
+        $r = Cliente "baixar $chave --cnpj $empresa"
+        $xml = [xml](Get-Content "$tmp\$chave-procNFe.xml" -Raw -Encoding UTF8)
+        Conferir 'baixar depois da ciência grava a nota' ($xml.nfeProc.NFe.infNFe.Id -eq "NFe$chave") $r
+    }
+    finally { Pop-Location }
+    $r = Cliente "manifestar $chave outra --cnpj $empresa"; Conferir 'tipo de manifestação inválido' ($r -match 'Tipo inválido') $r
+    $r = Cliente 'receber 12345678000194'; Conferir 'nota recebida para um CNPJ inválido' ($r -match 'CNPJ ou CPF é inválido') $r
+    Fechar
+
+    Abrir '--prazo-ciencia 1 --prazo-manifestacao 600 --prazo-download 1'
+    Start-Sleep -Seconds 1
+    $r = Cliente "manifestar $($recebidas[1]) ciencia --cnpj $empresa"; Conferir 'ciência fora do prazo' ($r -match 'Evento: 596 ') $r
+    $r = Cliente "manifestar $($recebidas[1]) confirmacao --cnpj $empresa"; Conferir 'a confirmação ainda no prazo' ($r -match 'Evento: 135 ') $r
+    $r = Cliente "baixar $($recebidas[1]) --cnpj $empresa"; Conferir 'download fora do prazo' ($r -match '^632 ') $r
+    Fechar; Abrir '--prazo-manifestacao 1'
+    foreach ($tipo in 'confirmacao', 'desconhecimento', 'nao-realizada') {
+        $r = Cliente "manifestar $($recebidas[2]) $tipo --cnpj $empresa"; Conferir "$tipo fora do prazo" ($r -match 'Evento: 596 ') $r
+    }
+    $r = Cliente "manifestar $($recebidas[2]) ciencia --cnpj $empresa"; Conferir 'a ciência ainda no prazo' ($r -match 'Evento: 135 ') $r
+    Fechar
+
+    Abrir '--consumo-indevido --tempo-bloqueio 5'
+    $total = [int][regex]::Match((Cliente "distribuir --cnpj $empresa"), 'maxNSU ([0-9]+)').Groups[1].Value
+    $r = Cliente "distribuir --cnpj $empresa --nsu $total"; Conferir '656: consultar de novo sem esperar' ($r -match '^656 .*aguardado 1 hora') $r
+    Start-Sleep -Seconds 3
+    $r = Cliente "distribuir --cnpj $empresa --nsu $total"; Conferir '656: ainda no bloqueio' ($r -match '^656 .*aguardado 1 hora') $r
+    Start-Sleep -Seconds 3
+    $r = Cliente "distribuir --cnpj $empresa --nsu $total"; Conferir '656: a consulta no bloqueio recomeçou o tempo' ($r -match '^656 ') $r
+    $r = Cliente distribuir; Conferir '656: outra empresa não fica bloqueada' ($r -match '^13[78] ') $r
+    Start-Sleep -Seconds 6
+    $r = Cliente "distribuir --cnpj $empresa --nsu $total"; Conferir '656: depois do bloqueio' ($r -match '^137 ') $r
+    $r = Cliente "distribuir --cnpj $empresa --nsu 0"; Conferir '656: fora da sequência do ultNSU' ($r -match '^656 .*utilizado o ultNSU') $r
+    Fechar; Abrir '--consumo-indevido --tempo-bloqueio 60'
+    Push-Location $tmp
+    try {
+        $certas = 0
+        foreach ($i in 1..20) { if ((Cliente "baixar $chave --cnpj $empresa") -match '^138 ') { $certas++ } }
+        Conferir '656: vinte consultas pela chave' ($certas -eq 20) $certas
+        $r = Cliente "baixar $chave --cnpj $empresa"; Conferir '656: a consulta 21' ($r -match '^656 .*limite de 20 consultas') $r
+    }
+    finally { Pop-Location }
+    Fechar
+
     Abrir '--csc-id 2'
     $r = Cliente '--nfce --qrcode 2 autorizar'; Conferir 'CSC com outro identificador' ($r -match 'Nota: 462 ') $r
     $r = Cliente '--nfce --qrcode 3 --offline autorizar'; Conferir 'o QR Code 3 não usa o CSC' ($r -match 'Nota: 100 ') $r

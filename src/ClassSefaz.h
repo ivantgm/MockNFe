@@ -1,6 +1,9 @@
 ﻿#pragma once
 
 #include "ClassBanco.h"
+#include "ClassConferencia.h"
+#include "ClassConsumo.h"
+#include "ClassDistribuicao.h"
 #include "ClassEsquemas.h"
 #include "ClassSimulacao.h"
 
@@ -17,7 +20,7 @@ struct Resposta
     std::string chave;     // da nota, se houver
 };
 
-// As regras da Sefaz e das duas SVC, com um banco só. Recebe e devolve só o XML da NF-e, sem o SOAP.
+// As regras da Sefaz, das duas SVC e do Ambiente Nacional, com um banco só. Recebe e devolve só o XML da NF-e, sem o SOAP.
 class ClassSefaz
 {
 public:
@@ -26,11 +29,12 @@ public:
         Normal, // a Sefaz do estado, para a NF-e
         Nfce,   // a Sefaz do estado, para a NFC-e
         SvcAn,  // contingência do Ambiente Nacional
-        SvcRs   // contingência do Rio Grande do Sul
+        SvcRs,  // contingência do Rio Grande do Sul
+        An      // Ambiente Nacional: a manifestação do destinatário e a distribuição de DF-e
     };
 
     ClassSefaz(const std::filesystem::path &banco, const ClassEsquemas &esquemas, ClassSimulacao &simulacao)
-        : m_esquemas(esquemas), m_simulacao(simulacao), m_banco(banco)
+        : m_esquemas(esquemas), m_simulacao(simulacao), m_banco(banco), m_distribuicao(m_banco)
     {
     }
 
@@ -44,6 +48,10 @@ public:
     // Em ClassSefazEventos.cpp.
     Resposta RegistrarEvento(const std::string &pedido, Autorizador autorizador);
     Resposta Inutilizar(const std::string &pedido, Autorizador autorizador);
+    // Em ClassSefazDistribuicao.cpp. O certificado é o da conexão: o pedido não é assinado.
+    Resposta Distribuir(const std::string &pedido, const DonoCertificado &certificado);
+    // Tira o bloqueio por consumo indevido (656) de todos.
+    void LiberarConsumo();
 
 private:
     struct NotaProcessada
@@ -61,6 +69,13 @@ private:
     NotaProcessada ProcessarNota(const std::string &xml, Autorizador autorizador);
     EventoProcessado ProcessarEvento(const std::string &xml, Autorizador autorizador);
 
+    // 489, 490, 593 e 472.
+    void ConferirInteressado(const std::string &cnpj, const std::string &cpf, const DonoCertificado &certificado) const;
+    // A nota, ou o resumo dela, para quem pede pela chave.
+    Documento Baixar(const std::string &chave, const std::string &interessado);
+
+    // As regras só da manifestação do destinatário: 655, 650, 651 e 596.
+    void ConferirManifestacao(const std::string &tipo, const Nota &nota);
     // Lança 108, 109 ou 114, se for para simular.
     void ConferirServico(Autorizador autorizador) const;
     void ConferirUf(const std::string &uf, Autorizador autorizador) const;
@@ -79,4 +94,6 @@ private:
     std::map<std::string, int> m_consultas; // quantas vezes cada recibo já respondeu 105
     std::mutex m_mutex; // o servidor atende vários pedidos ao mesmo tempo
     ClassBanco m_banco;
+    ClassDistribuicao m_distribuicao;
+    ClassConsumo m_consumo;
 };

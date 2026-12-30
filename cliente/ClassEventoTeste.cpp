@@ -44,12 +44,28 @@ ClassEventoTeste ClassEventoTeste::Corrigir(const std::string &chave, const std:
                      CONDICAO_USO + "</xCondUso>");
 }
 
+ClassEventoTeste ClassEventoTeste::Manifestar(const std::string &chave, const std::string &tipo,
+                                              const std::string &destinatario, int sequencia)
+{
+    const std::string descricao = tipo == "210200"   ? "Confirmacao da Operacao"
+                                  : tipo == "210210" ? "Ciencia da Operacao"
+                                  : tipo == "210220" ? "Desconhecimento da Operacao"
+                                                     : "Operacao nao Realizada";
+    ClassEventoTeste evento = Criar(chave, tipo, sequencia,
+                                    "<descEvento>" + descricao + "</descEvento>" +
+                                        (tipo == "210240" ? "<xJust>MERCADORIA DEVOLVIDA NA ENTREGA</xJust>" : ""));
+    evento.cnpj = destinatario;
+    evento.orgao = "91";
+    return evento;
+}
+
 std::string ClassEventoTeste::Xml() const
 {
+    const std::string autor = cnpj.size() == 11 ? "CPF" : "CNPJ";
     char fim[16];
     std::snprintf(fim, sizeof(fim), "%02d", sequencia);
     return std::string("<evento versao=\"1.00\" xmlns=\"") + ClassXml::NS_NFE + "\"><infEvento Id=\"ID" + tipo + chave + fim +
-           "\"><cOrgao>" + orgao + "</cOrgao><tpAmb>2</tpAmb><CNPJ>" + cnpj + "</CNPJ><chNFe>" + chave + "</chNFe><dhEvento>" +
+           "\"><cOrgao>" + orgao + "</cOrgao><tpAmb>2</tpAmb><" + autor + ">" + cnpj + "</" + autor + "><chNFe>" + chave + "</chNFe><dhEvento>" +
            dataHora + "</dhEvento><tpEvento>" + tipo + "</tpEvento><nSeqEvento>" + std::to_string(sequencia) +
            "</nSeqEvento><verEvento>1.00</verEvento><detEvento versao=\"1.00\">" + detalhe + "</detEvento></infEvento></evento>";
 }

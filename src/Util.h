@@ -35,6 +35,9 @@ std::string Motivo(const std::string &texto);
 
 // 12 números ou letras maiúsculas e 2 números, sem sinais.
 bool FormatoCnpj(const std::string &cnpj);
+// Com os dígitos verificadores certos e sem ser só zeros.
+bool CnpjValido(const std::string &cnpj);
+bool CpfValido(const std::string &cpf);
 // 6 números, 12 números ou letras maiúsculas (CNPJ alfanumérico) e 26 números.
 bool FormatoChave(const std::string &chave);
 // Dígito verificador dos 43 primeiros caracteres da chave de acesso.

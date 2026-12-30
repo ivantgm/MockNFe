@@ -79,27 +79,41 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="AppMockNFe.cpp" />
+    <ClCompile Include="ClassAssinatura.cpp" />
     <ClCompile Include="ClassBanco.cpp" />
     <ClCompile Include="ClassCertificado.cpp" />
     <ClCompile Include="ClassConferencia.cpp" />
+    <ClCompile Include="ClassConsumo.cpp" />
+    <ClCompile Include="ClassDistribuicao.cpp" />
+    <ClCompile Include="ClassDocZip.cpp" />
     <ClCompile Include="ClassEsquemas.cpp" />
+    <ClCompile Include="ClassNotaRecebida.cpp" />
+    <ClCompile Include="ClassNotaTeste.cpp" />
     <ClCompile Include="ClassResposta.cpp" />
     <ClCompile Include="ClassSefaz.cpp" />
+    <ClCompile Include="ClassSefazDistribuicao.cpp" />
     <ClCompile Include="ClassSefazEventos.cpp" />
     <ClCompile Include="ClassServidor.cpp" />
     <ClCompile Include="ClassSimulacao.cpp" />
     <ClCompile Include="ClassSoap.cpp" />
     <ClCompile Include="ClassXml.cpp" />
+    <ClCompile Include="FrameNotaRecebida.cpp" />
     <ClCompile Include="FramePrincipal.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="Util.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AppMockNFe.h" />
+    <ClInclude Include="ClassAssinatura.h" />
     <ClInclude Include="ClassBanco.h" />
     <ClInclude Include="ClassCertificado.h" />
     <ClInclude Include="ClassConferencia.h" />
+    <ClInclude Include="ClassConsumo.h" />
+    <ClInclude Include="ClassDistribuicao.h" />
+    <ClInclude Include="ClassDocZip.h" />
     <ClInclude Include="ClassEsquemas.h" />
+    <ClInclude Include="ClassNotaRecebida.h" />
+    <ClInclude Include="ClassNotaTeste.h" />
     <ClInclude Include="ClassResposta.h" />
     <ClInclude Include="ClassException.h" />
     <ClInclude Include="ClassSefaz.h" />
@@ -108,6 +122,7 @@
     <ClInclude Include="ClassSoap.h" />
     <ClInclude Include="ClassXml.h" />
     <ClInclude Include="FrameBasico.h" />
+    <ClInclude Include="FrameNotaRecebida.h" />
     <ClInclude Include="FramePrincipal.h" />
     <ClInclude Include="Util.h" />
   </ItemGroup>

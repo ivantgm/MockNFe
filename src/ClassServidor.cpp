@@ -32,6 +32,14 @@ int AceitarCertificado(int, X509_STORE_CTX *)
     return 1;
 }
 
+// O certificado que o cliente usou na conexão.
+DonoCertificado Dono(const httplib::Request &pedido)
+{
+    const SSL *ssl = static_cast<const SSL *>(pedido.ssl);
+    const std::unique_ptr<X509, void (*)(X509 *)> certificado(ssl ? SSL_get_peer_certificate(ssl) : nullptr, X509_free);
+    return ClassConferencia::Dono(certificado.get());
+}
+
 // O pedido que a thread está atendendo. Quem atende o preenche, e o registro da cpp-httplib,
 // que é chamado para todos, até os que ela mesma recusa, o completa e avisa.
 thread_local Pedido pedidoAtual;
@@ -71,7 +79,7 @@ ClassServidor::ClassServidor(const ConfigServidor &config, ClassSefaz &sefaz, co
                                         const std::string &rotulo) {
         m_servicos[Util::Minusculas(caminho)] = {
             item.nome, item.nome + rotulo, caminho, item.grava, [&sefaz, autorizador] { return sefaz.SituacaoDe(autorizador); },
-            [&sefaz, atender = item.atender, autorizador](const std::string &xml) { return (sefaz.*atender)(xml, autorizador); }};
+            [&sefaz, atender = item.atender, autorizador](const std::string &xml, const DonoCertificado &) { return (sefaz.*atender)(xml, autorizador); }};
     };
     for (const Item &item : {
              Item{"NFeStatusServico4", "/ws/NfeStatusServico/NfeStatusServico4.asmx", &ClassSefaz::Status, false},
@@ -87,6 +95,14 @@ ClassServidor::ClassServidor(const ConfigServidor &config, ClassSefaz &sefaz, co
         incluir(item, "/svc-an/" + item.nome + "/" + item.nome + ".asmx", Autorizador::SvcAn, " (SVC-AN)");
         incluir(item, "/svc-rs" + item.caminho, Autorizador::SvcRs, " (SVC-RS)");
     }
+    const std::string nacional = " (Nacional)";
+    incluir({"NFeRecepcaoEvento4", "", &ClassSefaz::RegistrarEvento, true}, "/an/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx",
+            Autorizador::An, nacional);
+    const std::string nome = ClassSoap::DISTRIBUICAO;
+    const std::string caminho = "/an/" + nome + "/" + nome + ".asmx";
+    m_servicos[Util::Minusculas(caminho)] = {
+        nome, nome + nacional, caminho, false, [&sefaz] { return sefaz.SituacaoDe(Autorizador::An); },
+        [&sefaz](const std::string &xml, const DonoCertificado &certificado) { return sefaz.Distribuir(xml, certificado); }};
 }
 
 ClassServidor::~ClassServidor()
@@ -211,7 +227,7 @@ void ClassServidor::PrepararServicos(Http &http)
         }
         try
         {
-            const Resposta retorno = servico.atender(ClassSoap::LerPedido(pedido.body, servico.nome));
+            const Resposta retorno = servico.atender(ClassSoap::LerPedido(pedido.body, servico.nome), Dono(pedido));
             if (situacao == ClassSimulacao::Situacao::AutorizarSemResponder && servico.grava)
             {
                 desligar(retorno.resultado, retorno.chave, retorno.resumo);

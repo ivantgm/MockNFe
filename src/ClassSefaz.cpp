@@ -15,18 +15,6 @@ namespace
 {
 const char *const FALHA_LOTE = "Rejeição: Falha no Schema XML do lote de NFe";
 
-std::string ProtNFe(const std::string &chave, const std::string &dataHora, const std::string &protocolo,
-                    const std::string &digest, int codigo, const std::string &motivo)
-{
-    std::string xml = "<protNFe versao=\"4.00\"><infProt>" + Tag("tpAmb", HOMOLOGACAO) +
-                      Tag("verAplic", VERSAO_APLICATIVO) + Tag("chNFe", chave) + Tag("dhRecbto", dataHora);
-    if (!protocolo.empty())
-        xml += Tag("nProt", protocolo);
-    if (!digest.empty())
-        xml += Tag("digVal", digest);
-    return xml + Tag("cStat", std::to_string(codigo)) + Tag("xMotivo", Util::Motivo(motivo)) + "</infProt></protNFe>";
-}
-
 bool DaSvc(ClassSefaz::Autorizador autorizador)
 {
     return autorizador == ClassSefaz::Autorizador::SvcAn || autorizador == ClassSefaz::Autorizador::SvcRs;
@@ -67,8 +55,10 @@ ClassSimulacao::Situacao ClassSefaz::SituacaoDe(Autorizador autorizador) const
 {
     // A situação é a da Sefaz do estado: a contingência existe para quando ela para.
     const ClassSimulacao::Opcoes opcoes = m_simulacao.Ler();
-    const auto outra = autorizador == Autorizador::Nfce ? ClassSimulacao::Modelos::Nfe : ClassSimulacao::Modelos::Nfce;
-    return DaSvc(autorizador) || opcoes.modelos == outra ? ClassSimulacao::Situacao::Normal : opcoes.situacao;
+    using Onde = ClassSimulacao::Onde;
+    const Onde este = autorizador == Autorizador::Nfce ? Onde::Nfce : autorizador == Autorizador::An ? Onde::An : Onde::Nfe;
+    const bool vale = !DaSvc(autorizador) && (opcoes.onde == Onde::Todos || opcoes.onde == este);
+    return vale ? opcoes.situacao : ClassSimulacao::Situacao::Normal;
 }
 
 void ClassSefaz::ConferirServico(Autorizador autorizador) const
@@ -105,7 +95,9 @@ void ClassSefaz::ConferirModelo(const std::string &modelo, Autorizador autorizad
         throw RejeicaoException(775, "Rejeição: Modelo da NFC-e diferente de 65", "a NF-e tem outro endereço, sem o /nfce");
     if (modelo == "65" && DaSvc(autorizador))
         throw RejeicaoException(783, "Rejeição: NFC-e não é autorizada pela SVC");
-    throw RejeicaoException(450, "Rejeição: Modelo da NF-e diferente de 55", "a NFC-e tem outro endereço, com /nfce");
+    throw RejeicaoException(450, "Rejeição: Modelo da NF-e diferente de 55",
+                            autorizador == Autorizador::An ? "o destinatário só se manifesta sobre a NF-e"
+                                                           : "a NFC-e tem outro endereço, com /nfce");
 }
 
 bool ClassSefaz::Cancelada(const std::string &chave)
@@ -180,7 +172,6 @@ ClassSefaz::NotaProcessada ClassSefaz::ProcessarNota(const std::string &xmlNota,
     const ClassXml xml(xmlNota);
     const std::string chave = ClassXml::Atributo(ClassXml::Filho(xml.Raiz(), "infNFe"), "Id").substr(3);
     const std::string digest = ClassXml::Valor(xml.Raiz(), "Signature/SignedInfo/Reference/DigestValue");
-    const std::string autorizado = "Autorizado o uso da NF-e";
     try
     {
         SimularRejeicao();
@@ -214,8 +205,10 @@ ClassSefaz::NotaProcessada ClassSefaz::ProcessarNota(const std::string &xmlNota,
 
         // No protocolo, 1 é a Secretaria da Fazenda de um estado, e 2, a Receita Federal, que mantém a SVC-AN.
         const std::string protocolo = NovoProtocolo(autorizador == Autorizador::SvcAn ? '2' : '1', chave.substr(0, 2));
-        m_banco.Incluir({chave, protocolo, agora, digest, xmlNota});
-        return {chave, ProtNFe(chave, agora, protocolo, digest, 100, autorizado), Resumo(100, autorizado)};
+        const Nota nota{chave, protocolo, agora, digest, xmlNota};
+        m_banco.Incluir(nota);
+        m_distribuicao.Autorizada(nota);
+        return {chave, ProtNFe(nota), Resumo(100, AUTORIZADO)};
     }
     catch (const RejeicaoException &e)
     {
@@ -350,7 +343,7 @@ Resposta ClassSefaz::ConsultarNota(const std::string &pedido, Autorizador autori
     std::string protocolo;
     std::string eventos;
     int codigo = 100;
-    std::string motivo = "Autorizado o uso da NF-e";
+    std::string motivo = AUTORIZADO;
     std::string resumo = Resumo(codigo, motivo);
     try
     {
@@ -376,7 +369,7 @@ Resposta ClassSefaz::ConsultarNota(const std::string &pedido, Autorizador autori
         const auto nota = m_banco.Procurar(chave);
         if (!nota)
             throw RejeicaoException(217, "Rejeição: NF-e não consta na base de dados da SEFAZ");
-        protocolo = ProtNFe(chave, nota->dataHora, nota->protocolo, nota->digest, codigo, motivo);
+        protocolo = ProtNFe(*nota);
         for (const Evento &evento : m_banco.LerEventos(chave))
         {
             eventos += "<procEventoNFe versao=\"1.00\">" + evento.xml + evento.retorno + "</procEventoNFe>";
